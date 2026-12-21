@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "id": "savekeeper",
+  "version": "${version}",
+  "name": "SaveKeeper",
+  "description": "Fabric mod template with client/server support and a world-save backup placeholder.",
+  "authors": [
+    "oolongmen-labs"
+  ],
+  "contact": {
+    "homepage": "https://github.com/oolongmen-labs",
+    "sources": "https://github.com/oolongmen-labs/savekeeper"
+  },
+  "license": "CC0-1.0",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "labs.oolongmen.savekeeper.SaveKeeperMod"
+    ],
+    "client": [
+      "labs.oolongmen.savekeeper.client.SaveKeeperClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "~26.1.2",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}
