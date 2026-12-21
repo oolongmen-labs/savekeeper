@@ -1,0 +1,5 @@
+// 根项目不应用 Loom；每个 versions 子项目在自己的 build.gradle 中配置。
+allprojects {
+	group = 'labs.oolongmen.savekeeper'
+	version = '1.0.0'
+}

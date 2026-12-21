@@ -1,0 +1,20 @@
+pluginManagement {
+	repositories {
+		maven {
+			name = 'Fabric'
+			url = 'https://maven.fabricmc.net/'
+		}
+		mavenCentral()
+		gradlePluginPortal()
+	}
+}
+
+rootProject.name = 'savekeeper'
+
+// 双端共享的公共模块（纯 Java，不依赖 Minecraft）
+include ':common'
+
+// versions/ 下每个目录对应一个 Minecraft 版本的子项目
+fileTree(dir: 'versions', include: ['*']).each { dir ->
+	include ":versions:${dir.name}"
+}
