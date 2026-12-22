@@ -4,14 +4,36 @@
 
 ### 简介
 
-SaveKeeper 是一个 **Fabric 模组模板**，采用 Gradle 多项目（子母项目）结构，按 Minecraft 版本拆分独立子项目。模板同时支持**客户端与服务端**（单人整合的集成服务端、专用服务端均可加载），并预留了**存档备份**模块的占位入口；当前版本不含具体业务功能。
+SaveKeeper 是一个 **Fabric 模组模板**，采用 Gradle 多项目（子母项目）结构，按 Minecraft 版本拆分独立子项目。模板同时支持**客户端与服务端**（单人整合的集成服务端、专用服务端均可加载），并实现了一套**停机备份**方案：游戏内命令触发，先把世界数据刷盘，再在世界静止的状态下复制存档文件夹（不打 zip）。
+
+### 备份功能
+
+**触发命令**：`/savekeeper backup`，需要 OP 权限等级 2。
+
+**备份位置**：程序运行目录下的 `backup/` 文件夹，命名为 `<存档文件夹名>-<yyyy-MM-dd>`；同一天重名时自动追加 `-2`、`-3` … 序号。备份为**文件夹整目录复制**，不打包压缩，也不清理旧备份。
+
+#### 专用服务端流程（停机备份 + 外部脚本复制 + 自动重启）
+
+1. 执行命令后，模组先调用服务端把世界数据强制刷盘；
+2. 写出一个备份任务描述文件（源目录、目标目录、工作目录、重启命令）；
+3. 拉起脱离当前进程的外部跨平台脚本（`.sh` / `.bat`），脚本等待服务端进程退出后复制存档，再按记录的启动命令重启服务端；
+4. 模组随后停止服务端进程，使世界文件句柄释放、磁盘世界静止。
+
+> 重启命令由模组在启动时记录自身的 Java 可执行文件、classpath 与主类/参数；**JVM 启动参数（如 `-Xmx`）不会被记录**。若服务端由特定脚本或容器拉起，建议在外部脚本中维护启动命令。
+
+#### 集成服务端流程（单人游戏暂停后模组内复制）
+
+1. 模拟按下 Esc 打开暂停菜单，冻结集成服务端 tick；
+2. 保存世界；
+3. 模组内递归复制存档文件夹到 `backup/`；
+4. 无论成功与否，最终都关闭暂停菜单、恢复游戏。
 
 ### 特性
 
 - 双端通用入口（`main` entrypoint）：集成服务端与专用服务端均会加载。
 - 客户端入口（`client` entrypoint）：仅物理客户端加载。
-- 公共代码抽取到 `common` 纯 Java 模块，各版本子项目复用。
-- 存档备份管理器 `WorldBackupManager` 仅保留接口形状与 TODO，**尚未实现任何备份/恢复逻辑**。
+- 公共代码抽取到 `common` 纯 Java 模块，各版本子项目复用；`common` 不直接引用 Minecraft 类，平台能力通过 `PlatformServices` 接口隔离。
+- 备份流程由 `BackupOrchestrator` 编排，带进行中互斥锁，避免重复触发。
 
 ### 支持版本
 
@@ -38,26 +60,36 @@ savekeeper/
 ├── settings.gradle                  # 子项目注册：common + versions/*
 ├── build.gradle                     # 根项目公共配置
 ├── gradle.properties
+├── LICENSE                          # MIT
 ├── common/                          # 双端共享纯 Java 模块（不依赖 Minecraft）
-│   └── src/main/java/labs/oolongmen/savekeeper/common/
-│       ├── SaveKeeperConstants.java
-│       └── backup/WorldBackupManager.java
+│   └── src/main/
+│       ├── java/labs/oolongmen/savekeeper/
+│       │   ├── common/SaveKeeperConstants.java
+│       │   └── common/backup/
+│       │       ├── BackupOrchestrator.java   # 备份流程编排
+│       │       ├── BackupNaming.java         # 备份目录命名与序号
+│       │       ├── BackupTask.java          # 任务描述文件（properties）
+│       │       ├── BackupResult.java
+│       │       ├── PlatformServices.java     # 平台能力抽象接口
+│       │       ├── LaunchInfo.java           # 进程启动信息捕获
+│       │       ├── Scripts.java               # 脚本资源解压
+│       │       ├── ScriptLauncher.java      # 拉起脱离进程的外部脚本
+│       │       ├── WorldCopier.java          # 整目录递归复制
+│       │       ├── ClientPauseHook.java
+│       │       └── ClientPauseHolder.java
+│       └── resources/scripts/
+│           ├── backup.sh             # Linux/macOS 停机备份脚本
+│           └── backup.bat             # Windows 停机备份脚本
 └── versions/                        # 每个目录对应一个 Minecraft 版本
-    ├── 1.20.1/
-    │   ├── build.gradle
-    │   ├── gradle.properties
-    │   └── src/
-    │       ├── main/java/labs/oolongmen/savekeeper/SaveKeeperMod.java
-    │       ├── main/resources/fabric.mod.json
-    │       └── client/java/labs/oolongmen/savekeeper/client/SaveKeeperClient.java
-    ├── 1.20.4/
-    ├── 1.21.1/
-    ├── 1.21.4/
-    ├── 1.21.11/
-    ├── 26.1.2/
-    ├── 26.2/
-    ├── 26.3/
-    └── 26.4.1/
+    └── <版本>/
+        ├── build.gradle
+        ├── gradle.properties
+        └── src/
+            ├── main/java/labs/oolongmen/savekeeper/
+            │   ├── SaveKeeperMod.java          # 命令注册入口
+            │   └── FabricPlatformServices.java  # 平台能力实现
+            ├── main/resources/fabric.mod.json
+            └── client/java/labs/oolongmen/savekeeper/client/SaveKeeperClient.java
 ```
 
 ### 构建
@@ -74,13 +106,25 @@ gradle wrapper --gradle-version 9.9.4
 ./gradlew :versions:1.20.1:build
 ```
 
-也可直接在 IntelliJ IDEA / Android Studio 中以 Gradle 项目导入。
+也可直接在 IntelliJ IDEA 中以 Gradle 项目导入。
 
-### 入口与占位说明
+### 已实现与待核对
 
-- `SaveKeeperMod`（main 入口）：双端通用，集成服务端与专用服务端均加载。
-- `SaveKeeperClient`（client 入口）：仅客户端加载。
-- `WorldBackupManager`：存档备份占位实现，`listWorlds()` 返回空列表，`backupWorld(...)` 抛出 `UnsupportedOperationException`；具体备份、压缩、保留策略与恢复逻辑待在 `common` 模块实现。
+**已实现**
+
+- 命令注册与权限校验（`/savekeeper backup`，OP 2）。
+- 专用服务端：刷盘 → 写任务文件 → 拉起外部脚本 → 停机；脚本复制存档并按记录命令重启。
+- 集成服务端：暂停 → 刷盘 → 模组内整目录复制 → 恢复。
+- 备份目录命名、同日序号递增；文件夹复制，不打 zip；不清理旧备份。
+- 跨平台脚本 `backup.sh` / `backup.bat`，随 `common` jar 打包并在运行时解压到 `.savekeeper-scripts/`。
+- 整仓 MIT 协议。
+
+**需在可编译环境逐版本核对的映射点**
+
+- `MinecraftServer#saveAll(boolean, boolean, boolean)`、`stop()`、`isDedicatedServer()` 的官方映射签名。
+- 命令侧 `CommandSourceStack#getServer()`、`sendFeedback(Supplier<Component>, boolean)`。
+- 客户端 `Minecraft#screen` 字段与 `PauseScreen` 构造参数签名（各版本可能不同）。
+- 专用端脚本当前以固定等待（`sleep` / `timeout`）兜底进程退出，尚未做跨平台 PID 等待；路径含空格或特殊引号时，脚本解析兼容性有限，复杂启动命令建议在外部脚本中维护。
 
 ### 新增功能指引
 
@@ -91,6 +135,7 @@ gradle wrapper --gradle-version 9.9.4
 ### 更新记录
 
 - **初始版本**：创建多版本 Fabric 模组模板，覆盖 1.20.1 / 1.20.4 / 1.21.1 / 1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 / 26.4.1；含双端入口、公共 `common` 模块与存档备份占位管理器。
+- **停机备份功能**：实现专用服务端“刷盘 → 外部脚本停机复制 → 自动重启”与集成服务端“暂停 → 刷盘 → 模组内复制 → 恢复”两条流程；新增备份目录命名、整目录复制、跨平台备份脚本与进程启动信息捕获；协议由 CC0 改为 MIT。
 
 ---
 
@@ -98,14 +143,36 @@ gradle wrapper --gradle-version 9.9.4
 
 ### Overview
 
-SaveKeeper is a **Fabric mod template** organized as a Gradle multi-project build, with one subproject per Minecraft version. It ships with both a **common (server/client) entrypoint** and a **client entrypoint**, and works on both integrated (single-player) servers and dedicated servers. A world-save backup manager is reserved as a placeholder; no concrete gameplay features are included yet.
+SaveKeeper is a **Fabric mod template** organized as a Gradle multi-project build, with one subproject per Minecraft version. It ships with both a **common (server/client) entrypoint** and a **client entrypoint**, and works on both integrated (single-player) servers and dedicated servers. It implements a **stop-the-world backup**: triggered by an in-game command, the world is flushed to disk first, then the save folder is copied while the world is quiesced (folder copy, no zip).
+
+### Backup feature
+
+**Command**: `/savekeeper backup`, requires OP permission level 2.
+
+**Location**: the `backup/` folder under the program working directory, named `<save-folder-name>-<yyyy-MM-dd>`; same-day name collisions get `-2`, `-3`, … suffixes. Backups are copied as **whole folders**, never zipped, and old backups are not cleaned up.
+
+#### Dedicated server flow (stop the world → external script copies → auto restart)
+
+1. On command, the mod first forces the server to flush world data to disk.
+2. It writes a backup task file (source dir, target dir, working dir, restart command).
+3. It launches a detached cross-platform script (`.sh` / `.bat`); after the server process exits, the script copies the save and relaunches the server with the recorded start command.
+4. The mod then stops the server process so world file handles are released and on-disk world is quiesced.
+
+> The restart command is captured at process startup: Java executable, classpath, and main class/arguments. **JVM flags (e.g. `-Xmx`) are not captured.** If the server is launched by a custom script or container, maintain the start command in that external script.
+
+#### Integrated server flow (pause, copy in-mod, resume)
+
+1. Simulate pressing Esc to open the pause menu and freeze the integrated server tick.
+2. Save the world.
+3. Recursively copy the save folder into `backup/` inside the mod.
+4. Always close the pause menu and resume the game in the `finally` block.
 
 ### Features
 
 - Common entrypoint loaded on both integrated and dedicated servers.
 - Client entrypoint loaded only on physical clients.
-- Shared code lives in the plain-Java `common` module, reused by every version subproject.
-- `WorldBackupManager` is a placeholder: no backup/restore logic is implemented yet.
+- Shared code lives in the plain-Java `common` module, reused by every version subproject; `common` never references Minecraft classes directly, and platform capabilities are isolated behind the `PlatformServices` interface.
+- The flow is orchestrated by `BackupOrchestrator` with an in-progress mutex to prevent concurrent triggers.
 
 ### Supported versions
 
@@ -132,19 +199,36 @@ savekeeper/
 ├── settings.gradle                  # Registers common + versions/* subprojects
 ├── build.gradle                    # Root project common configuration
 ├── gradle.properties
+├── LICENSE                          # MIT
 ├── common/                          # Shared plain-Java module (no Minecraft dependency)
-│   └── src/main/java/labs/oolongmen/savekeeper/common/
-│       ├── SaveKeeperConstants.java
-│       └── backup/WorldBackupManager.java
+│   └── src/main/
+│       ├── java/labs/oolongmen/savekeeper/
+│       │   ├── common/SaveKeeperConstants.java
+│       │   └── common/backup/
+│       │       ├── BackupOrchestrator.java
+│       │       ├── BackupNaming.java
+│       │       ├── BackupTask.java
+│       │       ├── BackupResult.java
+│       │       ├── PlatformServices.java
+│       │       ├── LaunchInfo.java
+│       │       ├── Scripts.java
+│       │       ├── ScriptLauncher.java
+│       │       ├── WorldCopier.java
+│       │       ├── ClientPauseHook.java
+│       │       └── ClientPauseHolder.java
+│       └── resources/scripts/
+│           ├── backup.sh
+│           └── backup.bat
 └── versions/                        # One directory per Minecraft version
-    ├── 1.20.1/
-    │   ├── build.gradle
-    │   ├── gradle.properties
-    │   └── src/
-    │       ├── main/java/labs/oolongmen/savekeeper/SaveKeeperMod.java
-    │       ├── main/resources/fabric.mod.json
-    │       └── client/java/labs/oolongmen/savekeeper/client/SaveKeeperClient.java
-    └── ... (eight more version subprojects)
+    └── <version>/
+        ├── build.gradle
+        ├── gradle.properties
+        └── src/
+            ├── main/java/labs/oolongmen/savekeeper/
+            │   ├── SaveKeeperMod.java
+            │   └── FabricPlatformServices.java
+            ├── main/resources/fabric.mod.json
+            └── client/java/labs/oolongmen/savekeeper/client/SaveKeeperClient.java
 ```
 
 ### Build
@@ -161,13 +245,25 @@ Build a specific version (output jars go to `versions/<dir>/build/libs/`):
 ./gradlew :versions:1.20.1:build
 ```
 
-You can also import the directory directly as a Gradle project in IntelliJ IDEA / Android Studio.
+You can also import the directory directly as a Gradle project in IntelliJ IDEA.
 
-### Entrypoints and placeholders
+### Implemented and pending verification
 
-- `SaveKeeperMod` (main entrypoint): shared by integrated and dedicated servers.
-- `SaveKeeperClient` (client entrypoint): loaded only on physical clients.
-- `WorldBackupManager`: placeholder backup implementation. `listWorlds()` returns an empty list and `backupWorld(...)` throws `UnsupportedOperationException`; backup snapshots, archiving, retention and restore are to be implemented in the `common` module.
+**Implemented**
+
+- Command registration and permission check (`/savekeeper backup`, OP 2).
+- Dedicated server: flush → write task file → launch external script → stop; script copies the save and restarts with the recorded command.
+- Integrated server: pause → flush → in-mod whole-folder copy → resume.
+- Backup directory naming and same-day sequence suffix; folder copy, no zip; no old-backup cleanup.
+- Cross-platform `backup.sh` / `backup.bat`, bundled in the `common` jar and extracted to `.savekeeper-scripts/` at runtime.
+- Repository-wide MIT license.
+
+**Mappings to verify per version in a compilable environment**
+
+- Official mapping signatures for `MinecraftServer#saveAll(boolean, boolean, boolean)`, `stop()`, `isDedicatedServer()`.
+- Command-side `CommandSourceStack#getServer()`, `sendFeedback(Supplier<Component>, boolean)`.
+- Client `Minecraft#screen` field and the `PauseScreen` constructor signature (may differ across versions).
+- The dedicated-side script currently waits a fixed delay (`sleep` / `timeout`) as a fallback for process exit; cross-platform PID waiting is not implemented yet. Paths with spaces or special quotes have limited script parsing compatibility; for complex start commands, maintain them in the external script.
 
 ### Adding features
 
@@ -178,3 +274,4 @@ You can also import the directory directly as a Gradle project in IntelliJ IDEA 
 ### Changelog
 
 - **Initial release**: multi-version Fabric mod template covering 1.20.1 / 1.20.4 / 1.21.1 / 1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 / 26.4.1, with common and client entrypoints, a shared `common` module and a placeholder world-save backup manager.
+- **Stop-the-world backup**: dedicated-server "flush → external script copies on shutdown → auto restart" and integrated-server "pause → flush → in-mod copy → resume" flows; added backup directory naming, whole-folder copy, cross-platform backup scripts and process launch-info capture; license changed from CC0 to MIT.

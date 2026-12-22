@@ -1,8 +1,15 @@
 package labs.oolongmen.savekeeper;
 
 import labs.oolongmen.savekeeper.common.SaveKeeperConstants;
-import labs.oolongmen.savekeeper.common.backup.WorldBackupManager;
+import labs.oolongmen.savekeeper.common.backup.BackupOrchestrator;
+import labs.oolongmen.savekeeper.common.backup.BackupResult;
+import labs.oolongmen.savekeeper.common.backup.ScriptLauncher;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.command.CommandSourceStack;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -15,9 +22,19 @@ public class SaveKeeperMod implements ModInitializer {
 
 	@Override
 	public void onInitialize() {
-		LOGGER.info("[{}] 双端通用入口初始化完成", SaveKeeperConstants.MOD_NAME);
+		CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
+				registerCommands(dispatcher));
+	}
 
-		// 占位：存档备份管理器，具体备份逻辑待实现
-		WorldBackupManager.getInstance();
+	private void registerCommands(com.mojang.brigadier.CommandDispatcher<CommandSourceStack> dispatcher) {
+		dispatcher.register(Commands.literal("savekeeper")
+				.requires(source -> source.hasPermission(2))
+				.then(Commands.literal("backup").executes(ctx -> {
+					MinecraftServer server = ctx.getSource().getServer();
+					FabricPlatformServices services = new FabricPlatformServices(server);
+					BackupResult result = BackupOrchestrator.startBackup(services, new ScriptLauncher());
+					ctx.getSource().sendFeedback(() -> Component.literal(result.message()), false);
+					return result.success() ? 1 : 0;
+				})));
 	}
 }

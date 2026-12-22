@@ -1,0 +1,107 @@
+package labs.oolongmen.savekeeper;
+
+import labs.oolongmen.savekeeper.common.backup.ClientPauseHolder;
+import labs.oolongmen.savekeeper.common.backup.PlatformServices;
+import net.minecraft.server.MinecraftServer;
+
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.Properties;
+import java.util.stream.Stream;
+
+/**
+ * 基于 MinecraftServer 的平台能力实现。
+ *
+ * <p>注意：本类使用官方 Mojang 映射命名；跨版本编译时若方法签名有差异，
+ * 以对应版本的映射为准（saveWorld / stopServer 为主要核对点）。</p>
+ */
+public class FabricPlatformServices implements PlatformServices {
+
+	private final MinecraftServer server;
+
+	public FabricPlatformServices(MinecraftServer server) {
+		this.server = server;
+	}
+
+	@Override
+	public boolean isDedicated() {
+		return server.isDedicatedServer();
+	}
+
+	@Override
+	public Path getWorkingDir() {
+		return Path.of(System.getProperty("user.dir"));
+	}
+
+	@Override
+	public String getLevelName() {
+		if (isDedicated()) {
+			return loadLevelNameFromProperties();
+		}
+		// 集成服务端：saves 目录下最近修改的存档文件夹（避免依赖各版本世界数据映射）。
+		return newestSaveFolderName();
+	}
+
+	private String loadLevelNameFromProperties() {
+		Path props = getWorkingDir().resolve("server.properties");
+		if (Files.exists(props)) {
+			Properties properties = new Properties();
+			try (InputStreamReader reader = new InputStreamReader(Files.newInputStream(props),
+					StandardCharsets.UTF_8)) {
+				properties.load(reader);
+				return properties.getProperty("level-name", "world");
+			} catch (IOException ignored) {
+				// 回退到默认世界名
+			}
+		}
+		return "world";
+	}
+
+	private String newestSaveFolderName() {
+		Path saves = getWorkingDir().resolve("saves");
+		if (!Files.isDirectory(saves)) {
+			return "world";
+		}
+		try (Stream<Path> stream = Files.list(saves)) {
+			return stream.filter(Files::isDirectory)
+					.max(Comparator.comparingLong(p -> Files.getLastModifiedTime(p).toMillis()))
+					.map(p -> p.getFileName().toString())
+					.orElse("world");
+		} catch (IOException e) {
+			return "world";
+		}
+	}
+
+	@Override
+	public Path getWorldSourceDir() {
+		String name = getLevelName();
+		if (isDedicated()) {
+			return getWorkingDir().resolve(name);
+		}
+		return getWorkingDir().resolve("saves").resolve(name);
+	}
+
+	@Override
+	public void saveWorld() {
+		server.saveAll(true, true, true);
+	}
+
+	@Override
+	public void stopServer() {
+		server.stop();
+	}
+
+	@Override
+	public void pauseGame() {
+		ClientPauseHolder.pause();
+	}
+
+	@Override
+	public void resumeGame() {
+		ClientPauseHolder.resume();
+	}
+}

@@ -3,7 +3,7 @@
   "id": "savekeeper",
   "version": "${version}",
   "name": "SaveKeeper",
-  "description": "Fabric mod template with client/server support and a world-save backup placeholder.",
+  "description": "Fabric mod with client/server support and a stop-the-world world-save backup feature.",
   "authors": [
     "oolongmen-labs"
   ],
@@ -11,7 +11,7 @@
     "homepage": "https://github.com/oolongmen-labs",
     "sources": "https://github.com/oolongmen-labs/savekeeper"
   },
-  "license": "CC0-1.0",
+  "license": "MIT",
   "environment": "*",
   "entrypoints": {
     "main": [
