@@ -25,6 +25,7 @@ dependencies {
 
 	// 双端共享的公共模块（纯 Java，不参与 remap）
 	implementation project(':common')
+	include project(':common')
 }
 
 processResources {

@@ -17,7 +17,7 @@ SaveKeeper 是一个 **Fabric 模组模板**，采用 Gradle 多项目（子母�
 1. 执行命令后，模组先调用服务端把世界数据强制刷盘；
 2. 写出一个备份任务描述文件（源目录、目标目录、工作目录、重启命令）；
 3. 拉起脱离当前进程的外部跨平台脚本（`.sh` / `.bat`），脚本等待服务端进程退出后复制存档，再按记录的启动命令重启服务端；
-4. 模组随后停止服务端进程，使世界文件句柄释放、磁盘世界静止。
+4. 模组随后请求服务端停止（`halt`），主循环退出后由服务端自身完成收尾保存与线程清理，进程退出，世界文件句柄随之释放。
 
 > 重启命令由模组在启动时记录自身的 Java 可执行文件、classpath 与主类/参数；**JVM 启动参数（如 `-Xmx`）不会被记录**。若服务端由特定脚本或容器拉起，建议在外部脚本中维护启动命令。
 
@@ -32,7 +32,7 @@ SaveKeeper 是一个 **Fabric 模组模板**，采用 Gradle 多项目（子母�
 
 - 双端通用入口（`main` entrypoint）：集成服务端与专用服务端均会加载。
 - 客户端入口（`client` entrypoint）：仅物理客户端加载。
-- 公共代码抽取到 `common` 纯 Java 模块，各版本子项目复用；`common` 不直接引用 Minecraft 类，平台能力通过 `PlatformServices` 接口隔离。
+- 公共代码抽取到 `common` 纯 Java 模块，各版本子项目复用；`common` 不直接引用 Minecraft 类，平台能力通过 `PlatformServices` 接口隔离。各版本子项目通过 `include project(':common')` 把 `common` 以嵌套 jar（`META-INF/jars/common-1.0.0.jar`）形式打入模组 jar（JiJ）。
 - 备份流程由 `BackupOrchestrator` 编排，带进行中互斥锁，避免重复触发。
 
 ### 支持版本
@@ -113,18 +113,25 @@ gradle wrapper --gradle-version 9.9.4
 **已实现**
 
 - 命令注册与权限校验（`/savekeeper backup`，OP 2）。
-- 专用服务端：刷盘 → 写任务文件 → 拉起外部脚本 → 停机；脚本复制存档并按记录命令重启。
+- 专用服务端：刷盘 → 写任务文件 → 拉起外部脚本 → 请求停机；脚本复制存档并按记录命令重启。
 - 集成服务端：暂停 → 刷盘 → 模组内整目录复制 → 恢复。
 - 备份目录命名、同日序号递增；文件夹复制，不打 zip；不清理旧备份。
 - 跨平台脚本 `backup.sh` / `backup.bat`，随 `common` jar 打包并在运行时解压到 `.savekeeper-scripts/`。
 - 整仓 MIT 协议。
 
-**需在可编译环境逐版本核对的映射点**
+**1.20.1 专用服务端已在虚拟环境实测通过**
 
-- `MinecraftServer#saveAll(boolean, boolean, boolean)`、`stop()`、`isDedicatedServer()` 的官方映射签名。
-- 命令侧 `CommandSourceStack#getServer()`、`sendFeedback(Supplier<Component>, boolean)`。
-- 客户端 `Minecraft#screen` 字段与 `PauseScreen` 构造参数签名（各版本可能不同）。
-- 专用端脚本当前以固定等待（`sleep` / `timeout`）兜底进程退出，尚未做跨平台 PID 等待；路径含空格或特殊引号时，脚本解析兼容性有限，复杂启动命令建议在外部脚本中维护。
+- 命令触发后跨维度刷盘成功；任务文件以 `KEY='value'` 的 shell 赋值行写入，由脚本直接 `source` 读取。
+- 脚本经 `setsid` 脱离父进程存活；服务端经 `halt(false)` 正常收尾退出，未出现主循环空转挂起。
+- 整目录复制出 `backup/<存档名>-<yyyy-MM-dd>`，文件数量与在线世界一致；任务文件复制后被删除。
+- 按记录的 `-jar` 启动方式自动重启，模组与嵌套 `common` 均正常加载。
+
+**其余版本与场景待逐版本核对/实测**
+
+- 1.20.4 / 1.21.1 / 1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 / 26.4.1 子项目的平台实现目前为模板占位，需在各自可编译环境核对官方映射并实测。
+- 集成服务端（单人暂停 → 模组内复制 → 恢复）流程尚未在无头环境实测；客户端 `Minecraft#screen` 字段与 `PauseScreen` 构造参数签名各版本可能不同。
+- 1.20.1 已核对的官方映射：`MinecraftServer#saveAllChunks(boolean, boolean, boolean)`、`#halt(boolean)`、`#isDedicatedServer()`；命令侧 `net.minecraft.commands.CommandSourceStack#getServer()`、`#sendSuccess(Supplier<Component>, boolean)`。
+- 专用端脚本当前以固定等待（`sleep` / `timeout`）兜底进程退出，尚未做跨平台 PID 等待；路径含空格或特殊引号时脚本解析兼容性有限，复杂启动命令建议在外部脚本中维护。
 
 ### 新增功能指引
 
@@ -136,6 +143,7 @@ gradle wrapper --gradle-version 9.9.4
 
 - **初始版本**：创建多版本 Fabric 模组模板，覆盖 1.20.1 / 1.20.4 / 1.21.1 / 1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 / 26.4.1；含双端入口、公共 `common` 模块与存档备份占位管理器。
 - **停机备份功能**：实现专用服务端“刷盘 → 外部脚本停机复制 → 自动重启”与集成服务端“暂停 → 刷盘 → 模组内复制 → 恢复”两条流程；新增备份目录命名、整目录复制、跨平台备份脚本与进程启动信息捕获；协议由 CC0 改为 MIT。
+- **1.20.1 专用端实测修复**：停机改为请求 `halt(false)`（原先误调 `stopServer()` 导致主循环不退出、进程空转挂起）；任务文件改为单引号 `KEY='value'` 赋值行并由脚本 source 读取；外部脚本以 `setsid` 脱离父进程存活；重启命令按 `-jar` / `-cp` 方式正确重建；各版本子项目统一 `include` 嵌套打包 `common`。1.20.1 专用服务端在虚拟环境完成“停机 → 复制 → 自动重启”全流程复测。
 
 ---
 
@@ -156,7 +164,7 @@ SaveKeeper is a **Fabric mod template** organized as a Gradle multi-project buil
 1. On command, the mod first forces the server to flush world data to disk.
 2. It writes a backup task file (source dir, target dir, working dir, restart command).
 3. It launches a detached cross-platform script (`.sh` / `.bat`); after the server process exits, the script copies the save and relaunches the server with the recorded start command.
-4. The mod then stops the server process so world file handles are released and on-disk world is quiesced.
+4. The mod then requests the server to halt; once the main loop exits, the server itself finishes final saves and thread cleanup, the process exits, and world file handles are released.
 
 > The restart command is captured at process startup: Java executable, classpath, and main class/arguments. **JVM flags (e.g. `-Xmx`) are not captured.** If the server is launched by a custom script or container, maintain the start command in that external script.
 
@@ -171,7 +179,7 @@ SaveKeeper is a **Fabric mod template** organized as a Gradle multi-project buil
 
 - Common entrypoint loaded on both integrated and dedicated servers.
 - Client entrypoint loaded only on physical clients.
-- Shared code lives in the plain-Java `common` module, reused by every version subproject; `common` never references Minecraft classes directly, and platform capabilities are isolated behind the `PlatformServices` interface.
+- Shared code lives in the plain-Java `common` module, reused by every version subproject; `common` never references Minecraft classes directly, and platform capabilities are isolated behind the `PlatformServices` interface. Each version subproject nests `common` into the mod jar as a nested jar (`META-INF/jars/common-1.0.0.jar`) via `include project(':common')` (JiJ).
 - The flow is orchestrated by `BackupOrchestrator` with an in-progress mutex to prevent concurrent triggers.
 
 ### Supported versions
@@ -252,17 +260,24 @@ You can also import the directory directly as a Gradle project in IntelliJ IDEA.
 **Implemented**
 
 - Command registration and permission check (`/savekeeper backup`, OP 2).
-- Dedicated server: flush → write task file → launch external script → stop; script copies the save and restarts with the recorded command.
+- Dedicated server: flush → write task file → launch external script → request halt; script copies the save and restarts with the recorded command.
 - Integrated server: pause → flush → in-mod whole-folder copy → resume.
 - Backup directory naming and same-day sequence suffix; folder copy, no zip; no old-backup cleanup.
 - Cross-platform `backup.sh` / `backup.bat`, bundled in the `common` jar and extracted to `.savekeeper-scripts/` at runtime.
 - Repository-wide MIT license.
 
-**Mappings to verify per version in a compilable environment**
+**1.20.1 dedicated server verified end-to-end in a virtual environment**
 
-- Official mapping signatures for `MinecraftServer#saveAll(boolean, boolean, boolean)`, `stop()`, `isDedicatedServer()`.
-- Command-side `CommandSourceStack#getServer()`, `sendFeedback(Supplier<Component>, boolean)`.
-- Client `Minecraft#screen` field and the `PauseScreen` constructor signature (may differ across versions).
+- After the command, all dimensions are flushed to disk; the task file is written as `KEY='value'` shell assignment lines and read by the script via `source`.
+- The script survives the parent process via `setsid`; the server exits cleanly through `halt(false)` with no main-loop spin/hang.
+- The whole save folder is copied to `backup/<save-name>-<yyyy-MM-dd>`, file count matching the live world; the task file is deleted after copy.
+- The server auto-restarts using the recorded `-jar` launch; both the mod and the nested `common` load normally.
+
+**Other versions and scenarios still to verify per version**
+
+- The platform implementations for 1.20.4 / 1.21.1 / 1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 / 26.4.1 are template placeholders; official mappings must be checked and each version tested in its own compilable environment.
+- The integrated-server (single-player pause → in-mod copy → resume) flow has not been tested in a headless environment; the client `Minecraft#screen` field and `PauseScreen` constructor signature may differ across versions.
+- Verified 1.20.1 official mappings: `MinecraftServer#saveAllChunks(boolean, boolean, boolean)`, `#halt(boolean)`, `#isDedicatedServer()`; command-side `net.minecraft.commands.CommandSourceStack#getServer()`, `#sendSuccess(Supplier<Component>, boolean)`.
 - The dedicated-side script currently waits a fixed delay (`sleep` / `timeout`) as a fallback for process exit; cross-platform PID waiting is not implemented yet. Paths with spaces or special quotes have limited script parsing compatibility; for complex start commands, maintain them in the external script.
 
 ### Adding features
@@ -275,3 +290,4 @@ You can also import the directory directly as a Gradle project in IntelliJ IDEA.
 
 - **Initial release**: multi-version Fabric mod template covering 1.20.1 / 1.20.4 / 1.21.1 / 1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 / 26.4.1, with common and client entrypoints, a shared `common` module and a placeholder world-save backup manager.
 - **Stop-the-world backup**: dedicated-server "flush → external script copies on shutdown → auto restart" and integrated-server "pause → flush → in-mod copy → resume" flows; added backup directory naming, whole-folder copy, cross-platform backup scripts and process launch-info capture; license changed from CC0 to MIT.
+- **1.20.1 dedicated-side fixes verified**: shutdown now requests `halt(false)` (previously calling `stopServer()` kept the main loop running and the process spun); the task file uses single-quoted `KEY='value'` lines sourced by the script; the external script detaches from the parent via `setsid`; the restart command is rebuilt correctly as `-jar` / `-cp`; every version subproject now nests `common` via `include`. The 1.20.1 dedicated server completed the "shutdown → copy → auto restart" flow retest in a virtual environment.

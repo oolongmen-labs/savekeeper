@@ -68,11 +68,19 @@ public class FabricPlatformServices implements PlatformServices {
 		}
 		try (Stream<Path> stream = Files.list(saves)) {
 			return stream.filter(Files::isDirectory)
-					.max(Comparator.comparingLong(p -> Files.getLastModifiedTime(p).toMillis()))
+					.max(Comparator.comparingLong(FabricPlatformServices::safeLastModified))
 					.map(p -> p.getFileName().toString())
 					.orElse("world");
 		} catch (IOException e) {
 			return "world";
+		}
+	}
+
+	private static long safeLastModified(Path p) {
+		try {
+			return Files.getLastModifiedTime(p).toMillis();
+		} catch (IOException e) {
+			return 0L;
 		}
 	}
 
@@ -87,12 +95,13 @@ public class FabricPlatformServices implements PlatformServices {
 
 	@Override
 	public void saveWorld() {
-		server.saveAll(true, true, true);
+		server.saveAllChunks(true, true, true);
 	}
 
 	@Override
-	public void stopServer() {
-		server.stop();
+	public void haltServer() {
+		// 请求主循环退出；收尾保存与线程清理由服务端在停机流程中自行完成。
+		server.halt(false);
 	}
 
 	@Override

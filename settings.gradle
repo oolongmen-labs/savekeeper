@@ -15,6 +15,9 @@ rootProject.name = 'savekeeper'
 include ':common'
 
 // versions/ 下每个目录对应一个 Minecraft 版本的子项目
-fileTree(dir: 'versions', include: ['*']).each { dir ->
-	include ":versions:${dir.name}"
+def versionsDir = new File(settingsDir, 'versions')
+versionsDir.listFiles()?.each { dir ->
+	if (dir.isDirectory()) {
+		include ":versions:${dir.name}"
+	}
 }

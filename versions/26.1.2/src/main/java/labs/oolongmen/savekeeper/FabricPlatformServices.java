@@ -91,7 +91,7 @@ public class FabricPlatformServices implements PlatformServices {
 	}
 
 	@Override
-	public void stopServer() {
+	public void haltServer() {
 		server.stop();
 	}
 

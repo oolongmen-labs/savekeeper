@@ -8,7 +8,8 @@ if not exist "%TASK_FILE%" (
     exit /b 1
 )
 
-for /f "usebackq tokens=1,* delims==" %%A in (`type "%TASK_FILE%"`) do set %%A=%%B
+rem 注意：任务文件值为单引号包裹；BAT 解析为尽力支持，含空格/引号的复杂启动命令请在外部脚本维护。
+for /f "usebackq tokens=1,* delims==" %%A in (`type "%TASK_FILE%"`) do set "%%A=%%~B"
 
 timeout /t 3 /nobreak >nul
 

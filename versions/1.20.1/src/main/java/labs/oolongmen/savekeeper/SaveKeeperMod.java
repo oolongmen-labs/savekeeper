@@ -9,7 +9,7 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.command.CommandSourceStack;
+import net.minecraft.commands.CommandSourceStack;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -33,7 +33,7 @@ public class SaveKeeperMod implements ModInitializer {
 					MinecraftServer server = ctx.getSource().getServer();
 					FabricPlatformServices services = new FabricPlatformServices(server);
 					BackupResult result = BackupOrchestrator.startBackup(services, new ScriptLauncher());
-					ctx.getSource().sendFeedback(() -> Component.literal(result.message()), false);
+					ctx.getSource().sendSuccess(() -> Component.literal(result.message()), false);
 					return result.success() ? 1 : 0;
 				})));
 	}

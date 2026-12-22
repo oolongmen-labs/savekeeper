@@ -7,6 +7,9 @@ import java.util.Locale;
 
 /**
  * 拉起脱离当前进程的外部备份脚本。
+ *
+ * <p>脚本必须在服务端进程退出后继续运行：Linux 下用 {@code setsid} 新建会话，
+ * 并把标准输入重定向到 /dev/null、输出落到脚本目录日志，避免随父进程一同结束。</p>
  */
 public class ScriptLauncher {
 
@@ -16,16 +19,20 @@ public class ScriptLauncher {
 	 */
 	public void launch(Path taskFile) throws IOException {
 		Path scriptDir = Scripts.ensureExtracted();
+		File workDir = new File(System.getProperty("user.dir"));
 		ProcessBuilder pb;
 		if (isWindows()) {
 			Path bat = scriptDir.resolve("backup.bat");
-			pb = new ProcessBuilder("cmd", "/c", bat.toString(), taskFile.toString());
+			pb = new ProcessBuilder("cmd", "/c", "start", "\"\"", bat.toString(), taskFile.toString());
 		} else {
 			Path sh = scriptDir.resolve("backup.sh");
-			pb = new ProcessBuilder("sh", sh.toString(), taskFile.toString());
+			pb = new ProcessBuilder("setsid", "sh", sh.toString(), taskFile.toString());
+			pb.redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")));
+			File log = new File(scriptDir.toFile(), "backup.log");
+			pb.redirectErrorStream(true);
+			pb.redirectOutput(ProcessBuilder.Redirect.appendTo(log));
 		}
-		pb.directory(new File(System.getProperty("user.dir")));
-		pb.redirectErrorStream(true);
+		pb.directory(workDir);
 		pb.start();
 	}
 

@@ -9,8 +9,8 @@ if [ -z "$TASK_FILE" ] || [ ! -f "$TASK_FILE" ]; then
     exit 1
 fi
 
-# 读取任务文件（KEY=VALUE），忽略注释与空行
-eval "$(sed -e 's/^[[:space:]]*#.*//' -e '/^[[:space:]]*$/d' "$TASK_FILE")"
+# 任务文件为 KEY='value' 赋值行，直接 source 读取。
+. "$TASK_FILE"
 
 # 保守等待服务端进程退出、释放世界文件句柄
 sleep 3

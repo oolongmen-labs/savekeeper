@@ -23,8 +23,8 @@ public interface PlatformServices {
 	/** 强制把世界数据刷盘。 */
 	void saveWorld();
 
-	/** 停止服务端进程（专用服务端流程使用）。 */
-	void stopServer();
+	/** 请求服务端停止（专用服务端流程使用）：主循环退出后由服务端自身完成收尾并退出进程。 */
+	void haltServer();
 
 	/** 暂停单人游戏（集成服务端流程使用，专用端为空操作）。 */
 	void pauseGame();

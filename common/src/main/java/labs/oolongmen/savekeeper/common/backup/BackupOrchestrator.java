@@ -55,8 +55,8 @@ public final class BackupOrchestrator {
 		task.write(taskFile);
 
 		launcher.launch(taskFile);
-		// 脚本已在后台等待，这里停止服务端进程，磁盘世界随即静止。
-		services.stopServer();
+		// 脚本已在后台等待；这里请求服务端停止，主循环退出后由服务端自身收尾并退出进程。
+		services.haltServer();
 
 		return new BackupResult(true, "备份已提交：服务端将停机备份到 " + backupDir + "，完成后自动重启。");
 	}

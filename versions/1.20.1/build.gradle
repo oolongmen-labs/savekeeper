@@ -23,8 +23,9 @@ dependencies {
 	modImplementation "net.fabricmc:fabric-loader:${loader_version}"
 	modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
 
-	// 双端共享的公共模块（纯 Java，不参与 remap）
+	// 双端共享的公共模块（纯 Java，不参与 remap）；include 将其嵌套打包进模组 jar
 	implementation project(':common')
+	include project(':common')
 }
 
 processResources {
