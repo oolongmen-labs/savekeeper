@@ -3,6 +3,7 @@ package labs.oolongmen.savekeeper;
 import labs.oolongmen.savekeeper.common.backup.ClientPauseHolder;
 import labs.oolongmen.savekeeper.common.backup.PlatformServices;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.storage.LevelResource;
 
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -17,7 +18,7 @@ import java.util.stream.Stream;
  * 基于 MinecraftServer 的平台能力实现。
  *
  * <p>注意：本类使用官方 Mojang 映射命名；跨版本编译时若方法签名有差异，
- * 以对应版本的映射为准（saveWorld / stopServer 为主要核对点）。</p>
+ * 以对应版本的映射为准（saveWorld / haltServer / getWorldPath 为主要核对点）。</p>
  */
 public class FabricPlatformServices implements PlatformServices {
 
@@ -39,26 +40,46 @@ public class FabricPlatformServices implements PlatformServices {
 
 	@Override
 	public String getLevelName() {
+		Path dir = getWorldSourceDir();
+		Path name = dir == null ? null : dir.getFileName();
+		return name == null ? "world" : name.toString();
+	}
+
+	@Override
+	public Path getWorldSourceDir() {
+		// 优先用服务端自己的世界路径，集成端多世界时也能准确定位当前世界
+		try {
+			Path path = server.getWorldPath(LevelResource.ROOT);
+			if (path != null && Files.isDirectory(path)) {
+				return path.toAbsolutePath().normalize();
+			}
+		} catch (RuntimeException ignored) {
+			// 回退到按 level-name 推断
+		}
+		String name = fallbackLevelName();
 		if (isDedicated()) {
-			return loadLevelNameFromProperties();
+			return getWorkingDir().resolve(name);
+		}
+		return getWorkingDir().resolve("saves").resolve(name);
+	}
+
+	private String fallbackLevelName() {
+		if (isDedicated()) {
+			Path props = getWorkingDir().resolve("server.properties");
+			if (Files.exists(props)) {
+				Properties properties = new Properties();
+				try (InputStreamReader reader = new InputStreamReader(Files.newInputStream(props),
+						StandardCharsets.UTF_8)) {
+					properties.load(reader);
+					return properties.getProperty("level-name", "world");
+				} catch (IOException ignored) {
+					// 回退到默认世界名
+				}
+			}
+			return "world";
 		}
 		// 集成服务端：saves 目录下最近修改的存档文件夹（避免依赖各版本世界数据映射）。
 		return newestSaveFolderName();
-	}
-
-	private String loadLevelNameFromProperties() {
-		Path props = getWorkingDir().resolve("server.properties");
-		if (Files.exists(props)) {
-			Properties properties = new Properties();
-			try (InputStreamReader reader = new InputStreamReader(Files.newInputStream(props),
-					StandardCharsets.UTF_8)) {
-				properties.load(reader);
-				return properties.getProperty("level-name", "world");
-			} catch (IOException ignored) {
-				// 回退到默认世界名
-			}
-		}
-		return "world";
 	}
 
 	private String newestSaveFolderName() {
@@ -82,15 +103,6 @@ public class FabricPlatformServices implements PlatformServices {
 		} catch (IOException e) {
 			return 0L;
 		}
-	}
-
-	@Override
-	public Path getWorldSourceDir() {
-		String name = getLevelName();
-		if (isDedicated()) {
-			return getWorkingDir().resolve(name);
-		}
-		return getWorkingDir().resolve("saves").resolve(name);
 	}
 
 	@Override

@@ -14,19 +14,20 @@ import java.util.Locale;
 public class ScriptLauncher {
 
 	/**
-	 * @param taskFile 备份任务文件路径
+	 * @param shellTask shell 格式任务文件（backup.sh 使用）
+	 * @param batchTask batch 格式任务文件（backup.bat 使用）
 	 * @throws IOException 进程启动失败
 	 */
-	public void launch(Path taskFile) throws IOException {
+	public void launch(Path shellTask, Path batchTask) throws IOException {
 		Path scriptDir = Scripts.ensureExtracted();
 		File workDir = new File(System.getProperty("user.dir"));
 		ProcessBuilder pb;
 		if (isWindows()) {
 			Path bat = scriptDir.resolve("backup.bat");
-			pb = new ProcessBuilder("cmd", "/c", "start", "\"\"", bat.toString(), taskFile.toString());
+			pb = new ProcessBuilder("cmd", "/c", "start", "\"\"", bat.toString(), batchTask.toString());
 		} else {
 			Path sh = scriptDir.resolve("backup.sh");
-			pb = new ProcessBuilder("setsid", "sh", sh.toString(), taskFile.toString());
+			pb = new ProcessBuilder("setsid", "sh", sh.toString(), shellTask.toString());
 			pb.redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")));
 			File log = new File(scriptDir.toFile(), "backup.log");
 			pb.redirectErrorStream(true);

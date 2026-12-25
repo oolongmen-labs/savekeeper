@@ -8,25 +8,43 @@ SaveKeeper 是一个 **Fabric 模组模板**，采用 Gradle 多项目（子母�
 
 ### 备份功能
 
-**触发命令**：`/savekeeper backup`，需要 OP 权限等级 2。
+**触发命令**：`/savekeeper backup`。
 
-**备份位置**：程序运行目录下的 `backup/` 文件夹，命名为 `<存档文件夹名>-<yyyy-MM-dd>`；同一天重名时自动追加 `-2`、`-3` … 序号。备份为**文件夹整目录复制**，不打包压缩，也不清理旧备份。
+**权限**：集成服务端（单人）权限等级 0，所有玩家可用；专用服务端需要 OP（等级 2）。
+
+**备份位置**：程序运行目录下的 `backup/` 文件夹，命名为 `<存档文件夹名>-<yyyy-MM-dd>`；同一天重名时自动追加 `-2`、`-3` … 序号。备份为**文件夹整目录复制**，不打包压缩。复制时会**跳过 `session.lock`**，避免恢复备份时残留锁文件。
+
+**保留上限（每世界独立）**：上限存放在**存档文件夹内**的 `savekeeper.properties` 中，因此每个世界单独设定、没有全局限制。
+
+```properties
+# 最多保留的备份个数；0 表示不限制（默认）
+max-backups=5
+```
+
+- 未配置或配置为 `0` 时**不限制**，永不自动删除。
+- 超过上限时在备份完成后删除**最旧的**备份，直到数量回到上限；排序按备份名中的日期与同日序号（不依赖文件时间）。
+- 只统计与当前世界同名前缀的备份（`<世界名>-<日期>[-序号]`），多世界共用 `backup/` 时互不影响。
+- 配置也可以在游戏内修改：`/savekeeper config`（查看当前值与配置文件路径）、`/savekeeper config max-backups [个数]`（查看/设置，0 = 不限制）。
+
+> 该配置文件是 Minecraft 的未知文件，原版加载存档时会直接忽略，**卸载模组后存档仍可正常加载**；模组不会改动 `level.dat` 等原版文件。当前世界路径取自服务端自身的世界路径（`MinecraftServer#getWorldPath(LevelResource.ROOT)`），因此客户端存在多个世界时也能准确定位到正在游玩的那一个。
 
 #### 专用服务端流程（停机备份 + 外部脚本复制 + 自动重启）
 
 1. 执行命令后，模组先调用服务端把世界数据强制刷盘；
-2. 写出一个备份任务描述文件（源目录、目标目录、工作目录、重启命令）；
-3. 拉起脱离当前进程的外部跨平台脚本（`.sh` / `.bat`），脚本等待服务端进程退出后复制存档，再按记录的启动命令重启服务端；
-4. 模组随后请求服务端停止（`halt`），主循环退出后由服务端自身完成收尾保存与线程清理，进程退出，世界文件句柄随之释放。
+2. 写出备份任务描述文件（源目录、目标目录、工作目录、重启命令、当前进程 PID），同时生成 shell 与 batch 两种格式；
+3. 拉起脱离当前进程的外部跨平台脚本（`.sh` / `.bat`），脚本按 PID 等待服务端进程真正退出后复制存档，再按记录的启动命令重启服务端；
+4. 模组随后请求服务端停止（`halt`），主循环退出后由服务端自身完成收尾保存与线程清理，进程退出，世界文件句柄随之释放；
+5. 服务端随脚本自动重启，启动完成后按存档内配置的上限清理多余的最旧备份。
 
-> 重启命令由模组在启动时记录自身的 Java 可执行文件、classpath 与主类/参数；**JVM 启动参数（如 `-Xmx`）不会被记录**。若服务端由特定脚本或容器拉起，建议在外部脚本中维护启动命令。
+> 重启命令由模组在启动时记录自身的 Java 可执行文件、**JVM 启动参数（如 `-Xmx`、`-D`）**、启动方式（`-jar` / `-cp`）与主类/参数；调试代理参数（`-agentlib:jdwp` 等）会被剔除，避免重启时端口冲突。若服务端由特定脚本或容器拉起，建议在外部脚本中维护启动命令。
 
 #### 集成服务端流程（单人游戏暂停后模组内复制）
 
 1. 模拟按下 Esc 打开暂停菜单，冻结集成服务端 tick；
 2. 保存世界；
-3. 模组内递归复制存档文件夹到 `backup/`；
-4. 无论成功与否，最终都关闭暂停菜单、恢复游戏。
+3. 模组内递归复制存档文件夹到 `backup/`（跳过 `session.lock`）；
+4. 复制完成后立即按本世界配置上限清理最旧备份；
+5. 无论成功与否，最终都关闭暂停菜单、恢复游戏。
 
 ### 特性
 
@@ -34,6 +52,7 @@ SaveKeeper 是一个 **Fabric 模组模板**，采用 Gradle 多项目（子母�
 - 客户端入口（`client` entrypoint）：仅物理客户端加载。
 - 公共代码抽取到 `common` 纯 Java 模块，各版本子项目复用；`common` 不直接引用 Minecraft 类，平台能力通过 `PlatformServices` 接口隔离。各版本子项目通过 `include project(':common')` 把 `common` 以嵌套 jar（`META-INF/jars/common-1.0.0.jar`）形式打入模组 jar（JiJ）。
 - 备份流程由 `BackupOrchestrator` 编排，带进行中互斥锁，避免重复触发。
+- 备份数量上限按世界独立配置（存于存档内 `savekeeper.properties`），`BackupRetention` 按日期与同日序号排序删除最旧备份。
 
 ### 支持版本
 
@@ -68,7 +87,9 @@ savekeeper/
 │       │   └── common/backup/
 │       │       ├── BackupOrchestrator.java   # 备份流程编排
 │       │       ├── BackupNaming.java         # 备份目录命名与序号
-│       │       ├── BackupTask.java          # 任务描述文件（properties）
+│       │       ├── BackupRetention.java      # 备份数量上限与最旧备份清理
+│       │       ├── WorldSettings.java        # 存档内每世界配置（max-backups）
+│       │       ├── BackupTask.java          # 任务描述文件（shell / batch 双格式）
 │       │       ├── BackupResult.java
 │       │       ├── PlatformServices.java     # 平台能力抽象接口
 │       │       ├── LaunchInfo.java           # 进程启动信息捕获
@@ -112,26 +133,30 @@ gradle wrapper --gradle-version 9.9.4
 
 **已实现**
 
-- 命令注册与权限校验（`/savekeeper backup`，OP 2）。
-- 专用服务端：刷盘 → 写任务文件 → 拉起外部脚本 → 请求停机；脚本复制存档并按记录命令重启。
-- 集成服务端：暂停 → 刷盘 → 模组内整目录复制 → 恢复。
-- 备份目录命名、同日序号递增；文件夹复制，不打 zip；不清理旧备份。
+- 命令与权限：`/savekeeper backup`；集成服务端权限等级 0（所有玩家），专用服务端需 OP（等级 2）。
+- 专用服务端：刷盘 → 写任务文件 → 拉起外部脚本 → 请求停机；脚本按 PID 等待进程退出后复制存档并按记录命令重启。
+- 集成服务端：暂停 → 刷盘 → 模组内整目录复制 → 按上限清理 → 恢复。
+- 备份目录命名、同日序号递增；文件夹复制（跳过 `session.lock`），不打 zip。
+- 每世界独立的备份保留上限（存档内 `savekeeper.properties`，`0` = 不限制），超限删除最旧备份；命令 `/savekeeper config max-backups <个数>` 可查看/设置。
 - 跨平台脚本 `backup.sh` / `backup.bat`，随 `common` jar 打包并在运行时解压到 `.savekeeper-scripts/`。
 - 整仓 MIT 协议。
 
 **1.20.1 专用服务端已在虚拟环境实测通过**
 
-- 命令触发后跨维度刷盘成功；任务文件以 `KEY='value'` 的 shell 赋值行写入，由脚本直接 `source` 读取。
+- 命令触发后跨维度刷盘成功；任务文件同时写出 shell（`KEY='value'`）与 batch（`set "KEY=value"`）两种格式。
 - 脚本经 `setsid` 脱离父进程存活；服务端经 `halt(false)` 正常收尾退出，未出现主循环空转挂起。
-- 整目录复制出 `backup/<存档名>-<yyyy-MM-dd>`，文件数量与在线世界一致；任务文件复制后被删除。
-- 按记录的 `-jar` 启动方式自动重启，模组与嵌套 `common` 均正常加载。
+- 整目录复制出 `backup/<存档名>-<yyyy-MM-dd>`，文件中不含 `session.lock`；任务文件复制后被删除。
+- 重启命令完整保留 `-Xmx1G -Xms512M` 等 JVM 参数，服务端按 `-jar` 方式自动重启，模组与嵌套 `common` 均正常加载。
+- 保留上限：`/savekeeper config max-backups 2` 写入 `world/savekeeper.properties`；启动时按上限清理，同日 `-2` 序号按数字排序（`-10` 优先级高于 `-2`，不依赖文件时间），其他世界的备份不受影响。
+- 移除模组 jar 后重新启动，带 `savekeeper.properties` 的存档仍能正常加载。
 
 **其余版本与场景待逐版本核对/实测**
 
-- 1.20.4 / 1.21.1 / 1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 / 26.4.1 子项目的平台实现目前为模板占位，需在各自可编译环境核对官方映射并实测。
-- 集成服务端（单人暂停 → 模组内复制 → 恢复）流程尚未在无头环境实测；客户端 `Minecraft#screen` 字段与 `PauseScreen` 构造参数签名各版本可能不同。
-- 1.20.1 已核对的官方映射：`MinecraftServer#saveAllChunks(boolean, boolean, boolean)`、`#halt(boolean)`、`#isDedicatedServer()`；命令侧 `net.minecraft.commands.CommandSourceStack#getServer()`、`#sendSuccess(Supplier<Component>, boolean)`。
-- 专用端脚本当前以固定等待（`sleep` / `timeout`）兜底进程退出，尚未做跨平台 PID 等待；路径含空格或特殊引号时脚本解析兼容性有限，复杂启动命令建议在外部脚本中维护。
+- 1.20.4 与 1.21.1 已在本环境通过 `compileJava` + `compileClientJava` 编译核对；1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 / 26.4.1 因本机离线缓存缺少对应 Minecraft 依赖（Loom 快照插件在线刷新受限）未编译，需在可联网环境逐个核对。
+- 客户端 `PauseScreen` 构造参数：1.20.1 与 1.20.4/1.21.1 均为 `PauseScreen(boolean)`，其余版本未核对。
+- 集成服务端（单人暂停 → 模组内复制 → 清理 → 恢复）流程尚未在无头环境实测。
+- 1.20.1 已核对的官方映射：`MinecraftServer#saveAllChunks(boolean, boolean, boolean)`、`#halt(boolean)`、`#isDedicatedServer()`、`#getWorldPath(LevelResource)` 与 `LevelResource.ROOT`；命令侧 `net.minecraft.commands.CommandSourceStack#getServer()`、`#hasPermission(int)`、`#sendSuccess(Supplier<Component>, boolean)`。
+- Windows 批处理为尽力支持：PID 等待用 `tasklist` 轮询，值中含 `%`、`&` 等特殊字符时可能解析异常，复杂启动命令建议在外部脚本中维护。
 
 ### 新增功能指引
 
@@ -144,6 +169,7 @@ gradle wrapper --gradle-version 9.9.4
 - **初始版本**：创建多版本 Fabric 模组模板，覆盖 1.20.1 / 1.20.4 / 1.21.1 / 1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 / 26.4.1；含双端入口、公共 `common` 模块与存档备份占位管理器。
 - **停机备份功能**：实现专用服务端“刷盘 → 外部脚本停机复制 → 自动重启”与集成服务端“暂停 → 刷盘 → 模组内复制 → 恢复”两条流程；新增备份目录命名、整目录复制、跨平台备份脚本与进程启动信息捕获；协议由 CC0 改为 MIT。
 - **1.20.1 专用端实测修复**：停机改为请求 `halt(false)`（原先误调 `stopServer()` 导致主循环不退出、进程空转挂起）；任务文件改为单引号 `KEY='value'` 赋值行并由脚本 source 读取；外部脚本以 `setsid` 脱离父进程存活；重启命令按 `-jar` / `-cp` 方式正确重建；各版本子项目统一 `include` 嵌套打包 `common`。1.20.1 专用服务端在虚拟环境完成“停机 → 复制 → 自动重启”全流程复测。
+- **保留上限与权限调整**：新增存档内每世界配置 `savekeeper.properties`（`max-backups`，`0` = 不限制，默认不限制）与 `/savekeeper config [max-backups [个数]]` 命令；超限时按日期与同日序号删除最旧备份；集成端权限降为 0、专用端保持 OP 2；备份跳过 `session.lock`；专用端脚本改为按 PID 等待进程退出（含 `/proc` 僵尸进程判断与超时兜底）；重启命令记录并还原 JVM 启动参数（剔除调试代理）；新增 shell / batch 双格式任务文件；1.20.4 与 1.21.1 子项目同步修正并编译通过。
 
 ---
 
@@ -155,25 +181,43 @@ SaveKeeper is a **Fabric mod template** organized as a Gradle multi-project buil
 
 ### Backup feature
 
-**Command**: `/savekeeper backup`, requires OP permission level 2.
+**Command**: `/savekeeper backup`.
 
-**Location**: the `backup/` folder under the program working directory, named `<save-folder-name>-<yyyy-MM-dd>`; same-day name collisions get `-2`, `-3`, … suffixes. Backups are copied as **whole folders**, never zipped, and old backups are not cleaned up.
+**Permission**: integrated (single-player) server uses permission level 0, so every player can use it; a dedicated server requires OP (level 2).
+
+**Location**: the `backup/` folder under the program working directory, named `<save-folder-name>-<yyyy-MM-dd>`; same-day name collisions get `-2`, `-3`, … suffixes. Backups are copied as **whole folders**, never zipped. `session.lock` is **skipped** during the copy so a restored backup carries no stale lock.
+
+**Retention limit (per world)**: the limit lives in `savekeeper.properties` **inside the save folder**, so each world has its own value and there is no global cap.
+
+```properties
+# Maximum number of backups to keep; 0 means unlimited (default)
+max-backups=5
+```
+
+- Unset or `0` means **unlimited**; nothing is deleted automatically.
+- When the limit is exceeded, the **oldest** backups are deleted after a backup completes until the count is back at the limit. Ordering uses the date and same-day sequence embedded in the name, not file timestamps.
+- Only backups whose name matches the current world prefix (`<world>-<date>[-seq]`) are counted, so worlds sharing `backup/` do not affect each other.
+- The value can also be changed in game: `/savekeeper config` (show value and config path), `/savekeeper config max-backups [count]` (show/set, 0 = unlimited).
+
+> The config file is an unknown file to Minecraft, which ignores it when loading a world, so **saves still load normally after the mod is uninstalled**; the mod never touches vanilla files such as `level.dat`. The current world path comes from the server itself (`MinecraftServer#getWorldPath(LevelResource.ROOT)`), so the right world is used even when the client has several.
 
 #### Dedicated server flow (stop the world → external script copies → auto restart)
 
 1. On command, the mod first forces the server to flush world data to disk.
-2. It writes a backup task file (source dir, target dir, working dir, restart command).
-3. It launches a detached cross-platform script (`.sh` / `.bat`); after the server process exits, the script copies the save and relaunches the server with the recorded start command.
+2. It writes backup task files (source dir, target dir, working dir, restart command, current PID) in both shell and batch formats.
+3. It launches a detached cross-platform script (`.sh` / `.bat`); the script waits for the server process to actually exit (PID polling), copies the save, then relaunches the server with the recorded start command.
 4. The mod then requests the server to halt; once the main loop exits, the server itself finishes final saves and thread cleanup, the process exits, and world file handles are released.
+5. The server restarts automatically; on startup it prunes the oldest backups beyond the per-world limit.
 
-> The restart command is captured at process startup: Java executable, classpath, and main class/arguments. **JVM flags (e.g. `-Xmx`) are not captured.** If the server is launched by a custom script or container, maintain the start command in that external script.
+> The restart command is captured at startup: Java executable, **JVM flags (e.g. `-Xmx`, `-D`)**, launch style (`-jar` / `-cp`), and main class/jar plus arguments. Debug agent flags (`-agentlib:jdwp`, …) are stripped to avoid port conflicts on restart. If the server is launched by a custom script or container, maintain the start command in that external script.
 
-#### Integrated server flow (pause, copy in-mod, resume)
+#### Integrated server flow (pause, copy in-mod, prune, resume)
 
 1. Simulate pressing Esc to open the pause menu and freeze the integrated server tick.
 2. Save the world.
-3. Recursively copy the save folder into `backup/` inside the mod.
-4. Always close the pause menu and resume the game in the `finally` block.
+3. Recursively copy the save folder into `backup/` inside the mod (skipping `session.lock`).
+4. Prune the oldest backups beyond this world's limit right after the copy.
+5. Always close the pause menu and resume the game in the `finally` block.
 
 ### Features
 
@@ -181,6 +225,7 @@ SaveKeeper is a **Fabric mod template** organized as a Gradle multi-project buil
 - Client entrypoint loaded only on physical clients.
 - Shared code lives in the plain-Java `common` module, reused by every version subproject; `common` never references Minecraft classes directly, and platform capabilities are isolated behind the `PlatformServices` interface. Each version subproject nests `common` into the mod jar as a nested jar (`META-INF/jars/common-1.0.0.jar`) via `include project(':common')` (JiJ).
 - The flow is orchestrated by `BackupOrchestrator` with an in-progress mutex to prevent concurrent triggers.
+- The retention limit is configured per world (in-save `savekeeper.properties`); `BackupRetention` deletes the oldest backups by date and same-day sequence.
 
 ### Supported versions
 
@@ -215,6 +260,8 @@ savekeeper/
 │       │   └── common/backup/
 │       │       ├── BackupOrchestrator.java
 │       │       ├── BackupNaming.java
+│       │       ├── BackupRetention.java
+│       │       ├── WorldSettings.java
 │       │       ├── BackupTask.java
 │       │       ├── BackupResult.java
 │       │       ├── PlatformServices.java
@@ -259,26 +306,30 @@ You can also import the directory directly as a Gradle project in IntelliJ IDEA.
 
 **Implemented**
 
-- Command registration and permission check (`/savekeeper backup`, OP 2).
-- Dedicated server: flush → write task file → launch external script → request halt; script copies the save and restarts with the recorded command.
-- Integrated server: pause → flush → in-mod whole-folder copy → resume.
-- Backup directory naming and same-day sequence suffix; folder copy, no zip; no old-backup cleanup.
+- Commands and permissions: `/savekeeper backup`; permission level 0 on integrated servers (every player), OP (level 2) on dedicated servers.
+- Dedicated server: flush → write task files → launch external script → request halt; the script waits for the process by PID, copies the save and restarts with the recorded command.
+- Integrated server: pause → flush → in-mod whole-folder copy → prune → resume.
+- Backup directory naming and same-day sequence suffix; folder copy (skipping `session.lock`), no zip.
+- Per-world retention limit in the in-save `savekeeper.properties` (`0` = unlimited), oldest backups deleted beyond the limit; `/savekeeper config max-backups <count>` shows/sets it.
 - Cross-platform `backup.sh` / `backup.bat`, bundled in the `common` jar and extracted to `.savekeeper-scripts/` at runtime.
 - Repository-wide MIT license.
 
 **1.20.1 dedicated server verified end-to-end in a virtual environment**
 
-- After the command, all dimensions are flushed to disk; the task file is written as `KEY='value'` shell assignment lines and read by the script via `source`.
+- After the command, all dimensions are flushed to disk; task files are written in both shell (`KEY='value'`) and batch (`set "KEY=value"`) formats.
 - The script survives the parent process via `setsid`; the server exits cleanly through `halt(false)` with no main-loop spin/hang.
-- The whole save folder is copied to `backup/<save-name>-<yyyy-MM-dd>`, file count matching the live world; the task file is deleted after copy.
-- The server auto-restarts using the recorded `-jar` launch; both the mod and the nested `common` load normally.
+- The whole save folder is copied to `backup/<save-name>-<yyyy-MM-dd>` with no `session.lock`; the task files are deleted after copy.
+- The restart command keeps `-Xmx1G -Xms512M` (and other JVM flags); the server auto-restarts via `-jar` and both the mod and the nested `common` load normally.
+- Retention: `/savekeeper config max-backups 2` writes `world/savekeeper.properties`; pruning runs on startup, same-day `-2` sequences are ordered numerically (`-10` newer than `-2`, timestamps ignored), and backups of other worlds are untouched.
+- Removing the mod jar and restarting still loads the world that contains `savekeeper.properties`.
 
 **Other versions and scenarios still to verify per version**
 
-- The platform implementations for 1.20.4 / 1.21.1 / 1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 / 26.4.1 are template placeholders; official mappings must be checked and each version tested in its own compilable environment.
-- The integrated-server (single-player pause → in-mod copy → resume) flow has not been tested in a headless environment; the client `Minecraft#screen` field and `PauseScreen` constructor signature may differ across versions.
-- Verified 1.20.1 official mappings: `MinecraftServer#saveAllChunks(boolean, boolean, boolean)`, `#halt(boolean)`, `#isDedicatedServer()`; command-side `net.minecraft.commands.CommandSourceStack#getServer()`, `#sendSuccess(Supplier<Component>, boolean)`.
-- The dedicated-side script currently waits a fixed delay (`sleep` / `timeout`) as a fallback for process exit; cross-platform PID waiting is not implemented yet. Paths with spaces or special quotes have limited script parsing compatibility; for complex start commands, maintain them in the external script.
+- 1.20.4 and 1.21.1 pass `compileJava` + `compileClientJava` in this environment; 1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 / 26.4.1 could not be compiled here because the offline cache lacks their Minecraft dependencies (Loom snapshot refresh is unavailable), so each still needs a networked environment.
+- Client `PauseScreen` constructor: both 1.20.1 and 1.20.4/1.21.1 take `PauseScreen(boolean)`; other versions unchecked.
+- The integrated-server (single-player pause → in-mod copy → prune → resume) flow has not been tested in a headless environment.
+- Verified 1.20.1 official mappings: `MinecraftServer#saveAllChunks(boolean, boolean, boolean)`, `#halt(boolean)`, `#isDedicatedServer()`, `#getWorldPath(LevelResource)` with `LevelResource.ROOT`; command-side `net.minecraft.commands.CommandSourceStack#getServer()`, `#hasPermission(int)`, `#sendSuccess(Supplier<Component>, boolean)`.
+- Windows batch support is best-effort: PID waiting polls `tasklist`, and values containing `%`, `&` etc. may parse incorrectly — keep complex start commands in an external script.
 
 ### Adding features
 
@@ -291,3 +342,4 @@ You can also import the directory directly as a Gradle project in IntelliJ IDEA.
 - **Initial release**: multi-version Fabric mod template covering 1.20.1 / 1.20.4 / 1.21.1 / 1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 / 26.4.1, with common and client entrypoints, a shared `common` module and a placeholder world-save backup manager.
 - **Stop-the-world backup**: dedicated-server "flush → external script copies on shutdown → auto restart" and integrated-server "pause → flush → in-mod copy → resume" flows; added backup directory naming, whole-folder copy, cross-platform backup scripts and process launch-info capture; license changed from CC0 to MIT.
 - **1.20.1 dedicated-side fixes verified**: shutdown now requests `halt(false)` (previously calling `stopServer()` kept the main loop running and the process spun); the task file uses single-quoted `KEY='value'` lines sourced by the script; the external script detaches from the parent via `setsid`; the restart command is rebuilt correctly as `-jar` / `-cp`; every version subproject now nests `common` via `include`. The 1.20.1 dedicated server completed the "shutdown → copy → auto restart" flow retest in a virtual environment.
+- **Retention limit and permission change**: added the per-world `savekeeper.properties` inside the save (`max-backups`, `0` = unlimited, unlimited by default) and the `/savekeeper config [max-backups [count]]` command; the oldest backups are deleted beyond the limit by date and same-day sequence; permission lowered to level 0 on integrated servers while dedicated servers keep OP 2; backups skip `session.lock`; the dedicated-side script now waits for the process by PID (`/proc` zombie detection with timeout fallback); the restart command records and restores JVM flags (debug agents stripped); task files come in both shell and batch formats; the 1.20.4 and 1.21.1 subprojects were synced and compile cleanly.

@@ -1,5 +1,7 @@
 package labs.oolongmen.savekeeper.common.backup;
 
+import labs.oolongmen.savekeeper.common.SaveKeeperConstants;
+
 import java.io.IOException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -32,6 +34,10 @@ public final class WorldCopier {
 
 			@Override
 			public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+				// 跳过存档锁文件，避免恢复备份时残留锁导致世界被判定为占用
+				if (SaveKeeperConstants.SESSION_LOCK_FILE_NAME.equals(file.getFileName().toString())) {
+					return FileVisitResult.CONTINUE;
+				}
 				Files.copy(file, target.resolve(source.relativize(file)),
 						StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES);
 				return FileVisitResult.CONTINUE;
