@@ -1,6 +1,5 @@
 package labs.oolongmen.savekeeper;
 
-import com.mojang.brigadier.arguments.IntegerArgumentType;
 import labs.oolongmen.savekeeper.common.SaveKeeperConstants;
 import labs.oolongmen.savekeeper.common.backup.BackupOrchestrator;
 import labs.oolongmen.savekeeper.common.backup.BackupResult;
@@ -11,14 +10,20 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.IntegerArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.fabricmc.fabric.api.permission.v1.PermissionContext;
+import net.fabricmc.fabric.api.permission.v1.PermissionPredicates;
+import net.minecraft.server.permissions.PermissionLevel;
+import net.minecraft.server.permissions.Permissions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * 双端通用入口（集成服务端与专用服务端均会加载）。
@@ -49,7 +54,7 @@ public class SaveKeeperMod implements ModInitializer {
 
 	private void registerCommands(com.mojang.brigadier.CommandDispatcher<CommandSourceStack> dispatcher) {
 		dispatcher.register(Commands.literal(SaveKeeperConstants.MOD_ID)
-				.requires(SaveKeeperMod::canUse)
+				.requires(dynamicPermission())
 				.then(Commands.literal("backup").executes(ctx -> {
 					MinecraftServer server = ctx.getSource().getServer();
 					FabricPlatformServices services = new FabricPlatformServices(server);
@@ -72,9 +77,9 @@ public class SaveKeeperMod implements ModInitializer {
 									send(ctx.getSource(), "最多保留备份数：" + describe(max) + "（0 表示不限制）");
 									return 1;
 								})
-								.then(Commands.argument("count", IntegerArgumentType.integer(0))
+								.then(Commands.argument("count", IntegerArgument.integer(0))
 										.executes(ctx -> {
-											int count = IntegerArgumentType.getInteger(ctx, "count");
+											int count = IntegerArgument.getInteger(ctx, "count");
 											Path worldDir = new FabricPlatformServices(ctx.getSource().getServer())
 													.getWorldSourceDir();
 											try {
@@ -101,11 +106,27 @@ public class SaveKeeperMod implements ModInitializer {
 	/**
 	 * 集成服务端权限等级 0（所有玩家可用）；专用服务端需要 OP（等级 2）。
 	 */
+	/**
+	 * 26.x 起命令权限检查改为 PermissionSet / PermissionCheck：Brigadier 的 requires 谓词
+	 * 必须是 vanilla 的 PermissionProviderCheck 或 Fabric 的 PermissionPredicates 包装，
+	 * 直接传普通 lambda 会在注册时抛 UnsupportedOperationException，故在此包装动态判断。
+	 */
+	private static Predicate<CommandSourceStack> dynamicPermission() {
+		return PermissionPredicates.custom(context -> {
+			MinecraftServer server = context.get(PermissionContext.SERVER);
+			if (server == null || !server.isDedicatedServer()) {
+				return true;
+			}
+			return context.permissionLevel().isEqualOrHigherThan(PermissionLevel.GAMEMASTERS);
+		}, true);
+	}
+
 	private static boolean canUse(CommandSourceStack source) {
 		MinecraftServer server = source.getServer();
 		if (server == null || !server.isDedicatedServer()) {
 			return true;
 		}
-		return source.hasPermission(2);
+		// 26.x 权限改为 PermissionSet：等级 2 对应 COMMANDS_GAMEMASTER
+		return source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
 	}
 }

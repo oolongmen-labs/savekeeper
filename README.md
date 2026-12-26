@@ -150,10 +150,25 @@ gradle wrapper --gradle-version 9.9.4
 - 保留上限：`/savekeeper config max-backups 2` 写入 `world/savekeeper.properties`；启动时按上限清理，同日 `-2` 序号按数字排序（`-10` 优先级高于 `-2`，不依赖文件时间），其他世界的备份不受影响。
 - 移除模组 jar 后重新启动，带 `savekeeper.properties` 的存档仍能正常加载。
 
+**26.4.1 专用服务端已在虚拟环境实测通过**
+
+- 启动加载正常（Fabric Loader 0.20.1 + Fabric API 0.170.0+26.4.1 + Java 25），`/savekeeper config` 回显绝对路径与当前上限。
+- `/savekeeper config max-backups 1` 写入 `world/savekeeper.properties`；`/savekeeper backup` 触发跨维度刷盘 → `halt(false)` 停机 → 外部脚本按 PID 等待后复制出 `backup/world-2026-12-26`（不含 `session.lock`，任务文件复制后删除）→ 自动重启，`-Xmx1G -Xms512M` 与 truststore 参数均被保留。
+- 重启后启动钩子按存档内上限清理，日志打印「已按存档内配置上限清理 2 个最旧备份」，同批次的 `otherworld-*` 备份未被误删。
+- 移除模组 jar 后重启，带 `savekeeper.properties` 的 26.4.1 存档仍能正常加载（0.677s 完成启动）。
+
+**26.x 与旧版本的 API 差异（26.4.1 已核对）**
+
+- 权限：`CommandSourceStack#hasPermission(int)` 已移除，改为 `PermissionSet`（`source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER)` 等价于原等级 2）。
+- 命令注册：Brigadier 的 `requires(...)` 谓词必须是 vanilla 的 `PermissionProviderCheck` 或 Fabric 的 `PermissionPredicates` 包装，直接传普通 lambda 会在注册时抛 `UnsupportedOperationException`；本模组按「集成端放行、专用端要求 GAMEMASTERS」动态判断，使用 `PermissionPredicates.custom(...)` 包装。
+- 参数类型：`com.mojang.brigadier.arguments.IntegerArgumentType` 不再是合法命令参数，改用 `net.minecraft.commands.arguments.IntegerArgument`（`integer(int)` / `getInteger(ctx, name)`），否则注册时报 `Invalid argument type: integer(0)`。
+- 客户端：`Minecraft#setScreen` 改为 `setScreenAndShow`，暂停菜单仍为 `PauseScreen(boolean)`。
+- 构建：26.4.1 首次编译需要联网（下载 MC 26.4.1 依赖与 Loom 插件）；Java 侧 TLS 若不信任沙箱出口 CA 会报 `PKIX path building failed`，需为本机 JVM 指定包含该 CA 的 truststore。
+
 **其余版本与场景待逐版本核对/实测**
 
-- 1.20.4 与 1.21.1 已在本环境通过 `compileJava` + `compileClientJava` 编译核对；1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 / 26.4.1 因本机离线缓存缺少对应 Minecraft 依赖（Loom 快照插件在线刷新受限）未编译，需在可联网环境逐个核对。
-- 客户端 `PauseScreen` 构造参数：1.20.1 与 1.20.4/1.21.1 均为 `PauseScreen(boolean)`，其余版本未核对。
+- 1.20.4 与 1.21.1 已在本环境通过 `compileJava` + `compileClientJava` 编译核对；26.4.1 已用网络构建出 jar（`:versions:26.4.1:build`）并完成专用端实测；1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 因本机缓存缺少对应 Minecraft 依赖尚未编译，需联网后逐个核对（26.1.2 / 26.2 / 26.3 与 26.4.1 同属 26.x，预计需要同样的三处 API 适配）。
+- 客户端 `PauseScreen` 构造参数：1.20.1 与 1.20.4/1.21.1 均为 `PauseScreen(boolean)`，26.4.1 同为 `PauseScreen(boolean)` 但入口改为 `Minecraft#setScreenAndShow`；其余版本未核对。
 - 集成服务端（单人暂停 → 模组内复制 → 清理 → 恢复）流程尚未在无头环境实测。
 - 1.20.1 已核对的官方映射：`MinecraftServer#saveAllChunks(boolean, boolean, boolean)`、`#halt(boolean)`、`#isDedicatedServer()`、`#getWorldPath(LevelResource)` 与 `LevelResource.ROOT`；命令侧 `net.minecraft.commands.CommandSourceStack#getServer()`、`#hasPermission(int)`、`#sendSuccess(Supplier<Component>, boolean)`。
 - Windows 批处理为尽力支持：PID 等待用 `tasklist` 轮询，值中含 `%`、`&` 等特殊字符时可能解析异常，复杂启动命令建议在外部脚本中维护。
@@ -169,6 +184,7 @@ gradle wrapper --gradle-version 9.9.4
 - **初始版本**：创建多版本 Fabric 模组模板，覆盖 1.20.1 / 1.20.4 / 1.21.1 / 1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 / 26.4.1；含双端入口、公共 `common` 模块与存档备份占位管理器。
 - **停机备份功能**：实现专用服务端“刷盘 → 外部脚本停机复制 → 自动重启”与集成服务端“暂停 → 刷盘 → 模组内复制 → 恢复”两条流程；新增备份目录命名、整目录复制、跨平台备份脚本与进程启动信息捕获；协议由 CC0 改为 MIT。
 - **1.20.1 专用端实测修复**：停机改为请求 `halt(false)`（原先误调 `stopServer()` 导致主循环不退出、进程空转挂起）；任务文件改为单引号 `KEY='value'` 赋值行并由脚本 source 读取；外部脚本以 `setsid` 脱离父进程存活；重启命令按 `-jar` / `-cp` 方式正确重建；各版本子项目统一 `include` 嵌套打包 `common`。1.20.1 专用服务端在虚拟环境完成“停机 → 复制 → 自动重启”全流程复测。
+- **26.4.1 适配与实测**：按 26.x 新 API 修正三处——权限改用 `PermissionSet` + `PermissionPredicates.custom(...)` 包装的动态谓词（普通 lambda 会让命令注册抛 `UnsupportedOperationException`）、命令整数参数改用 `net.minecraft.commands.arguments.IntegerArgument`、客户端改用 `Minecraft#setScreenAndShow` 配 `PauseScreen(boolean)`；`:versions:26.4.1:build` 产出 jar，并在虚拟环境的 26.4.1 专用服务端完成「加载 → 配置读写 → 停机备份 → 自动重启 → 启动清理 → 卸载模组后存档仍可加载」全流程实测。
 - **保留上限与权限调整**：新增存档内每世界配置 `savekeeper.properties`（`max-backups`，`0` = 不限制，默认不限制）与 `/savekeeper config [max-backups [个数]]` 命令；超限时按日期与同日序号删除最旧备份；集成端权限降为 0、专用端保持 OP 2；备份跳过 `session.lock`；专用端脚本改为按 PID 等待进程退出（含 `/proc` 僵尸进程判断与超时兜底）；重启命令记录并还原 JVM 启动参数（剔除调试代理）；新增 shell / batch 双格式任务文件；1.20.4 与 1.21.1 子项目同步修正并编译通过。
 
 ---
@@ -323,10 +339,25 @@ You can also import the directory directly as a Gradle project in IntelliJ IDEA.
 - Retention: `/savekeeper config max-backups 2` writes `world/savekeeper.properties`; pruning runs on startup, same-day `-2` sequences are ordered numerically (`-10` newer than `-2`, timestamps ignored), and backups of other worlds are untouched.
 - Removing the mod jar and restarting still loads the world that contains `savekeeper.properties`.
 
+**26.4.1 dedicated server verified end-to-end in a virtual environment**
+
+- Loads normally (Fabric Loader 0.20.1 + Fabric API 0.170.0+26.4.1 + Java 25); `/savekeeper config` prints the absolute path and the current limit.
+- `/savekeeper config max-backups 1` writes `world/savekeeper.properties`; `/savekeeper backup` flushes all dimensions, exits through `halt(false)`, lets the external script wait by PID and copy `backup/world-2026-12-26` (no `session.lock`, task files deleted), then auto-restarts with `-Xmx1G -Xms512M` and the truststore flags preserved.
+- After the restart the startup hook prunes by the in-world limit ("cleaned 2 oldest backups") and leaves `otherworld-*` backups untouched.
+- Removing the mod jar and restarting still loads the 26.4.1 world containing `savekeeper.properties` (startup finished in 0.677s).
+
+**26.x API differences versus older versions (verified on 26.4.1)**
+
+- Permissions: `CommandSourceStack#hasPermission(int)` is gone; use `PermissionSet` (`source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER)` equals the old level 2).
+- Command registration: Brigadier `requires(...)` predicates must be vanilla `PermissionProviderCheck` or wrapped by Fabric `PermissionPredicates`; a plain lambda throws `UnsupportedOperationException` during registration. This mod wraps the dynamic "integrated = allow, dedicated = GAMEMASTERS" check with `PermissionPredicates.custom(...)`.
+- Argument types: `com.mojang.brigadier.arguments.IntegerArgumentType` is no longer accepted for commands; use `net.minecraft.commands.arguments.IntegerArgument` (`integer(int)` / `getInteger(ctx, name)`), otherwise registration fails with `Invalid argument type: integer(0)`.
+- Client: `Minecraft#setScreen` became `setScreenAndShow`; the pause menu is still `PauseScreen(boolean)`.
+- Build: the first 26.4.1 compile needs network access (MC 26.4.1 dependencies and the Loom plugin); the JVM must trust the sandbox egress CA or it fails with `PKIX path building failed`, so point it at a truststore containing that CA.
+
 **Other versions and scenarios still to verify per version**
 
-- 1.20.4 and 1.21.1 pass `compileJava` + `compileClientJava` in this environment; 1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 / 26.4.1 could not be compiled here because the offline cache lacks their Minecraft dependencies (Loom snapshot refresh is unavailable), so each still needs a networked environment.
-- Client `PauseScreen` constructor: both 1.20.1 and 1.20.4/1.21.1 take `PauseScreen(boolean)`; other versions unchecked.
+- 1.20.4 and 1.21.1 pass `compileJava` + `compileClientJava` in this environment; 26.4.1 built a jar over the network (`:versions:26.4.1:build`) and passed the dedicated-server test; 1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 still need a networked environment because the local cache lacks their Minecraft dependencies (26.1.2 / 26.2 / 26.3 are 26.x too and likely need the same three API adjustments).
+- Client `PauseScreen` constructor: 1.20.1 and 1.20.4/1.21.1 take `PauseScreen(boolean)`; 26.4.1 also takes `PauseScreen(boolean)` but the entry point is now `Minecraft#setScreenAndShow`; other versions unchecked.
 - The integrated-server (single-player pause → in-mod copy → prune → resume) flow has not been tested in a headless environment.
 - Verified 1.20.1 official mappings: `MinecraftServer#saveAllChunks(boolean, boolean, boolean)`, `#halt(boolean)`, `#isDedicatedServer()`, `#getWorldPath(LevelResource)` with `LevelResource.ROOT`; command-side `net.minecraft.commands.CommandSourceStack#getServer()`, `#hasPermission(int)`, `#sendSuccess(Supplier<Component>, boolean)`.
 - Windows batch support is best-effort: PID waiting polls `tasklist`, and values containing `%`, `&` etc. may parse incorrectly — keep complex start commands in an external script.
@@ -342,4 +373,5 @@ You can also import the directory directly as a Gradle project in IntelliJ IDEA.
 - **Initial release**: multi-version Fabric mod template covering 1.20.1 / 1.20.4 / 1.21.1 / 1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 / 26.4.1, with common and client entrypoints, a shared `common` module and a placeholder world-save backup manager.
 - **Stop-the-world backup**: dedicated-server "flush → external script copies on shutdown → auto restart" and integrated-server "pause → flush → in-mod copy → resume" flows; added backup directory naming, whole-folder copy, cross-platform backup scripts and process launch-info capture; license changed from CC0 to MIT.
 - **1.20.1 dedicated-side fixes verified**: shutdown now requests `halt(false)` (previously calling `stopServer()` kept the main loop running and the process spun); the task file uses single-quoted `KEY='value'` lines sourced by the script; the external script detaches from the parent via `setsid`; the restart command is rebuilt correctly as `-jar` / `-cp`; every version subproject now nests `common` via `include`. The 1.20.1 dedicated server completed the "shutdown → copy → auto restart" flow retest in a virtual environment.
+- **26.4.1 support and verification**: three fixes for the new 26.x API — permissions moved to `PermissionSet` with a dynamic predicate wrapped by `PermissionPredicates.custom(...)` (plain lambdas made command registration throw `UnsupportedOperationException`), command integer arguments moved to `net.minecraft.commands.arguments.IntegerArgument`, and the client uses `Minecraft#setScreenAndShow` with `PauseScreen(boolean)`; `:versions:26.4.1:build` produces the jar, and the 26.4.1 dedicated server in the virtual environment passed the full flow (load → config read/write → stop-the-world backup → auto restart → startup pruning → world still loads after removing the mod).
 - **Retention limit and permission change**: added the per-world `savekeeper.properties` inside the save (`max-backups`, `0` = unlimited, unlimited by default) and the `/savekeeper config [max-backups [count]]` command; the oldest backups are deleted beyond the limit by date and same-day sequence; permission lowered to level 0 on integrated servers while dedicated servers keep OP 2; backups skip `session.lock`; the dedicated-side script now waits for the process by PID (`/proc` zombie detection with timeout fallback); the restart command records and restores JVM flags (debug agents stripped); task files come in both shell and batch formats; the 1.20.4 and 1.21.1 subprojects were synced and compile cleanly.

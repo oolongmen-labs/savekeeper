@@ -25,7 +25,7 @@ public class SaveKeeperClient implements ClientModInitializer {
 				if (mc != null) {
 					// 模拟按下 Esc：打开暂停菜单，冻结集成服务端 tick。
 					// 注意：PauseScreen 构造参数与 mc.screen 字段访问随版本可能不同，编译时按对应版本映射核对。
-					mc.setScreen(new PauseScreen(mc.screen));
+					mc.setScreenAndShow(new PauseScreen(true));
 				}
 			}
 
@@ -33,7 +33,7 @@ public class SaveKeeperClient implements ClientModInitializer {
 			public void resume() {
 				Minecraft mc = Minecraft.getInstance();
 				if (mc != null) {
-					mc.setScreen(null);
+					mc.setScreenAndShow(null);
 				}
 			}
 		});
