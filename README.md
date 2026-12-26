@@ -167,9 +167,20 @@ gradle wrapper --gradle-version 9.9.4
 - 客户端：`Minecraft#setScreen` 改为 `setScreenAndShow`，暂停菜单仍为 `PauseScreen(boolean)`。
 - 构建：26.4.1 首次编译需要联网（下载 MC 26.4.1 依赖与 Loom 插件）；Java 侧 TLS 若不信任沙箱出口 CA 会报 `PKIX path building failed`，需为本机 JVM 指定包含该 CA 的 truststore。
 
+**1.20.4 与 1.21.1 专用服务端已在虚拟环境实测通过**
+
+| 版本 | 运行 JDK | 启动 | 配置读写 | 停机备份 | 自动重启 | 启动清理 | 备份内容 |
+|---|---|---|---|---|---|---|---|
+| 1.20.4 | 17 | `Done (36.287s)` | 回显 + 写入 `max-backups=1` | `backup/world-2026-12-26` | 保留 `-Xmx1G -Xms512M` 与 truststore 参数 | 清理 2 个最旧备份，`otherworld-*` 未动 | 无 `session.lock`，含 `DIM-1`/`DIM1` |
+| 1.21.1 | 25 | `Done (14.680s)` | 同上 | `backup/world-2026-12-26` | 同上 | 同上 | 无 `session.lock`，含 `DIM-1`/`DIM1` |
+
+- 两版本均使用 Fabric Loader 0.20.1 + 对应 Fabric API（1.20.4 用 `0.97.3+1.20.4`，1.21.1 用 `0.116.19+1.21.1`），`fabric.mod.json` 的 `java >=25` 约束只在 26.x 版本上生效。
+- 1.21.1 官方要求 Java 21，本次直接用 Java 25 运行通过（编译 `release=21` 不变）。
+- 停机备份后由脚本重启的进程写入同一目录，清理日志落在 `.savekeeper-scripts/backup.log`。
+
 **其余版本与场景待逐版本核对/实测**
 
-- 1.20.4 与 1.21.1 已在本环境通过 `compileJava` + `compileClientJava` 编译核对；26.4.1 已用网络构建出 jar（`:versions:26.4.1:build`）并完成专用端实测；1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 因本机缓存缺少对应 Minecraft 依赖尚未编译，需联网后逐个核对（26.1.2 / 26.2 / 26.3 与 26.4.1 同属 26.x，预计需要同样的三处 API 适配）。
+- 1.20.1 / 1.20.4 / 1.21.1 / 26.4.1 已构建出 jar 并完成专用端实测；1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 尚未编译，需联网后逐个核对（26.1.2 / 26.2 / 26.3 与 26.4.1 同属 26.x，预计需要同样的三处 API 适配）。
 - 客户端 `PauseScreen` 构造参数：1.20.1 与 1.20.4/1.21.1 均为 `PauseScreen(boolean)`，26.4.1 同为 `PauseScreen(boolean)` 但入口改为 `Minecraft#setScreenAndShow`；其余版本未核对。
 - 集成服务端（单人暂停 → 模组内复制 → 清理 → 恢复）流程尚未在无头环境实测。
 - 1.20.1 已核对的官方映射：`MinecraftServer#saveAllChunks(boolean, boolean, boolean)`、`#halt(boolean)`、`#isDedicatedServer()`、`#getWorldPath(LevelResource)` 与 `LevelResource.ROOT`；命令侧 `net.minecraft.commands.CommandSourceStack#getServer()`、`#hasPermission(int)`、`#sendSuccess(Supplier<Component>, boolean)`。
@@ -186,6 +197,7 @@ gradle wrapper --gradle-version 9.9.4
 - **初始版本**：创建多版本 Fabric 模组模板，覆盖 1.20.1 / 1.20.4 / 1.21.1 / 1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 / 26.4.1；含双端入口、公共 `common` 模块与存档备份占位管理器。
 - **停机备份功能**：实现专用服务端“刷盘 → 外部脚本停机复制 → 自动重启”与集成服务端“暂停 → 刷盘 → 模组内复制 → 恢复”两条流程；新增备份目录命名、整目录复制、跨平台备份脚本与进程启动信息捕获；协议由 CC0 改为 MIT。
 - **1.20.1 专用端实测修复**：停机改为请求 `halt(false)`（原先误调 `stopServer()` 导致主循环不退出、进程空转挂起）；任务文件改为单引号 `KEY='value'` 赋值行并由脚本 source 读取；外部脚本以 `setsid` 脱离父进程存活；重启命令按 `-jar` / `-cp` 方式正确重建；各版本子项目统一 `include` 嵌套打包 `common`。1.20.1 专用服务端在虚拟环境完成“停机 → 复制 → 自动重启”全流程复测。
+- **1.20.4 与 1.21.1 构建并入测**：两个版本 `:versions:<ver>:build` 均产出 jar，并在虚拟环境走通「启动 → `/savekeeper config` → `max-backups 1` → 停机备份 → 自动重启 → 启动清理」全流程；1.21.1 直接在 Java 25 上运行通过。构建侧确认：之前 `fabric-loom-remap` 解析失败的真实原因是 JVM 未信任沙箱出口 CA（错误信息伪装成 `Plugin ... was not found`），为本机 JVM 指定含该 CA 的 truststore 后 1.20.1 / 1.20.4 / 1.21.1 均可正常构建。
 - **编译产物入库**：`.gitignore` 改为只忽略 `build/` 中间件、保留 `**/build/libs/*.jar`（不含 sources / javadoc），与 `sc-era`、`serverlang` 等仓库一致；已提交 1.20.1 与 26.4.1 的模组 jar 以及 `common` 公共 jar。
 - **26.4.1 适配与实测**：按 26.x 新 API 修正三处——权限改用 `PermissionSet` + `PermissionPredicates.custom(...)` 包装的动态谓词（普通 lambda 会让命令注册抛 `UnsupportedOperationException`）、命令整数参数改用 `net.minecraft.commands.arguments.IntegerArgument`、客户端改用 `Minecraft#setScreenAndShow` 配 `PauseScreen(boolean)`；`:versions:26.4.1:build` 产出 jar，并在虚拟环境的 26.4.1 专用服务端完成「加载 → 配置读写 → 停机备份 → 自动重启 → 启动清理 → 卸载模组后存档仍可加载」全流程实测。
 - **保留上限与权限调整**：新增存档内每世界配置 `savekeeper.properties`（`max-backups`，`0` = 不限制，默认不限制）与 `/savekeeper config [max-backups [个数]]` 命令；超限时按日期与同日序号删除最旧备份；集成端权限降为 0、专用端保持 OP 2；备份跳过 `session.lock`；专用端脚本改为按 PID 等待进程退出（含 `/proc` 僵尸进程判断与超时兜底）；重启命令记录并还原 JVM 启动参数（剔除调试代理）；新增 shell / batch 双格式任务文件；1.20.4 与 1.21.1 子项目同步修正并编译通过。
@@ -359,9 +371,20 @@ You can also import the directory directly as a Gradle project in IntelliJ IDEA.
 - Client: `Minecraft#setScreen` became `setScreenAndShow`; the pause menu is still `PauseScreen(boolean)`.
 - Build: the first 26.4.1 compile needs network access (MC 26.4.1 dependencies and the Loom plugin); the JVM must trust the sandbox egress CA or it fails with `PKIX path building failed`, so point it at a truststore containing that CA.
 
+**1.20.4 and 1.21.1 dedicated servers verified end-to-end in a virtual environment**
+
+| Version | Runtime JDK | Startup | Config | Stop-the-world backup | Auto restart | Startup pruning | Backup content |
+|---|---|---|---|---|---|---|---|
+| 1.20.4 | 17 | `Done (36.287s)` | prints path, wrote `max-backups=1` | `backup/world-2026-12-26` | kept `-Xmx1G -Xms512M` and truststore flags | pruned 2 oldest, `otherworld-*` untouched | no `session.lock`, contains `DIM-1`/`DIM1` |
+| 1.21.1 | 25 | `Done (14.680s)` | same | `backup/world-2026-12-26` | same | same | no `session.lock`, contains `DIM-1`/`DIM1` |
+
+- Both use Fabric Loader 0.20.1 with their own Fabric API (`0.97.3+1.20.4` and `0.116.19+1.21.1`); the `java >=25` dependency in `fabric.mod.json` only applies to the 26.x builds.
+- 1.21.1 officially asks for Java 21 and ran fine on Java 25 here (compile target stays `release=21`).
+- The restart performed by the external script logs its pruning line into `.savekeeper-scripts/backup.log`.
+
 **Other versions and scenarios still to verify per version**
 
-- 1.20.4 and 1.21.1 pass `compileJava` + `compileClientJava` in this environment; 26.4.1 built a jar over the network (`:versions:26.4.1:build`) and passed the dedicated-server test; 1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 still need a networked environment because the local cache lacks their Minecraft dependencies (26.1.2 / 26.2 / 26.3 are 26.x too and likely need the same three API adjustments).
+- 1.20.1 / 1.20.4 / 1.21.1 / 26.4.1 all build jars and passed the dedicated-server test; 1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 are still unbuilt and need a networked environment (26.1.2 / 26.2 / 26.3 are 26.x too and likely need the same three API adjustments).
 - Client `PauseScreen` constructor: 1.20.1 and 1.20.4/1.21.1 take `PauseScreen(boolean)`; 26.4.1 also takes `PauseScreen(boolean)` but the entry point is now `Minecraft#setScreenAndShow`; other versions unchecked.
 - The integrated-server (single-player pause → in-mod copy → prune → resume) flow has not been tested in a headless environment.
 - Verified 1.20.1 official mappings: `MinecraftServer#saveAllChunks(boolean, boolean, boolean)`, `#halt(boolean)`, `#isDedicatedServer()`, `#getWorldPath(LevelResource)` with `LevelResource.ROOT`; command-side `net.minecraft.commands.CommandSourceStack#getServer()`, `#hasPermission(int)`, `#sendSuccess(Supplier<Component>, boolean)`.
@@ -378,6 +401,7 @@ You can also import the directory directly as a Gradle project in IntelliJ IDEA.
 - **Initial release**: multi-version Fabric mod template covering 1.20.1 / 1.20.4 / 1.21.1 / 1.21.4 / 1.21.11 / 26.1.2 / 26.2 / 26.3 / 26.4.1, with common and client entrypoints, a shared `common` module and a placeholder world-save backup manager.
 - **Stop-the-world backup**: dedicated-server "flush → external script copies on shutdown → auto restart" and integrated-server "pause → flush → in-mod copy → resume" flows; added backup directory naming, whole-folder copy, cross-platform backup scripts and process launch-info capture; license changed from CC0 to MIT.
 - **1.20.1 dedicated-side fixes verified**: shutdown now requests `halt(false)` (previously calling `stopServer()` kept the main loop running and the process spun); the task file uses single-quoted `KEY='value'` lines sourced by the script; the external script detaches from the parent via `setsid`; the restart command is rebuilt correctly as `-jar` / `-cp`; every version subproject now nests `common` via `include`. The 1.20.1 dedicated server completed the "shutdown → copy → auto restart" flow retest in a virtual environment.
+- **1.20.4 and 1.21.1 built and verified**: `:versions:1.20.4:build` and `:versions:1.21.1:build` produce jars, and both passed the full dedicated-server flow (start → `/savekeeper config` → `max-backups 1` → stop-the-world backup → auto restart → startup pruning); 1.21.1 ran on Java 25. Root cause of the earlier `fabric-loom-remap` resolution failures was the JVM not trusting the sandbox egress CA (surfaced as a misleading `Plugin ... was not found`); after pointing the JVM at a truststore containing that CA, 1.20.1 / 1.20.4 / 1.21.1 all build normally.
 - **Build artifacts tracked**: `.gitignore` now ignores only `build/` intermediates and keeps `**/build/libs/*.jar` (no sources / javadoc), matching the `sc-era` and `serverlang` repositories; the 1.20.1 and 26.4.1 mod jars plus the `common` jar are committed.
 - **26.4.1 support and verification**: three fixes for the new 26.x API — permissions moved to `PermissionSet` with a dynamic predicate wrapped by `PermissionPredicates.custom(...)` (plain lambdas made command registration throw `UnsupportedOperationException`), command integer arguments moved to `net.minecraft.commands.arguments.IntegerArgument`, and the client uses `Minecraft#setScreenAndShow` with `PauseScreen(boolean)`; `:versions:26.4.1:build` produces the jar, and the 26.4.1 dedicated server in the virtual environment passed the full flow (load → config read/write → stop-the-world backup → auto restart → startup pruning → world still loads after removing the mod).
 - **Retention limit and permission change**: added the per-world `savekeeper.properties` inside the save (`max-backups`, `0` = unlimited, unlimited by default) and the `/savekeeper config [max-backups [count]]` command; the oldest backups are deleted beyond the limit by date and same-day sequence; permission lowered to level 0 on integrated servers while dedicated servers keep OP 2; backups skip `session.lock`; the dedicated-side script now waits for the process by PID (`/proc` zombie detection with timeout fallback); the restart command records and restores JVM flags (debug agents stripped); task files come in both shell and batch formats; the 1.20.4 and 1.21.1 subprojects were synced and compile cleanly.
