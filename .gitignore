@@ -1,12 +1,33 @@
+# Gradle
 .gradle/
-build/
+
+# 构建目录不整体忽略：只把编译产物（**/build/libs/*.jar，不含 sources / javadoc）入库，
+# 其余编译中间件与 Loom 缓存仍然忽略
+**/build/**
+!**/build/libs/
+**/build/libs/*
+!**/build/libs/*.jar
+**/build/libs/*-sources.jar
+**/build/libs/*-javadoc.jar
+
+# Loom 开发运行目录（runServer / runClient 生成）
+run/
+*/run/
+
 out/
 *.class
 .idea/
 *.iml
 .settings/
+.classpath
+.project
 bin/
 build.log
+*.log
+
+# 系统文件
+.DS_Store
+Thumbs.db
 
 # SaveKeeper 运行时产物，不纳入版本库（锚定到仓库根，避免误匹配源码包目录 backup/）
 /backup/
